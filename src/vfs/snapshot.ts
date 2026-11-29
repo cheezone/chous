@@ -103,7 +103,14 @@ function notOursOf(byRel: Map<string, VfsEntry>): { test(rel: string): boolean }
   for (const [rel, entry] of byRel) if (!entry.isDir && entry.name === ".gitattributes") files.set(rel, readText(entry.absPath, 1024 * 1024));
   const declared = declaredNotOurs(files);
   // A directory is not ours when a file directly in it would not be.
-  return { test: (rel) => declared(rel.endsWith("/") ? `${rel}\u0001` : rel) ?? NOT_OURS.test(rel) };
+  const answers = new Map<string, boolean>();
+  return { test(rel) {
+    const known = answers.get(rel);
+    if (known !== undefined) return known;
+    const answer = declared(rel.endsWith("/") ? `${rel}\u0001` : rel) ?? NOT_OURS.test(rel);
+    answers.set(rel, answer);
+    return answer;
+  } };
 }
 
 export type WorkspaceSnapshot = {

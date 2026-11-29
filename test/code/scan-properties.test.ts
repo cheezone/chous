@@ -4,18 +4,21 @@ import { mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, utimesSync, 
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, expect, it } from "vitest";
+import { FACTS } from "../../src/facts";
 import { nearest } from "../../src/facts/kit";
 import { mirrorSets } from "../../src/rules/validators/measures";
-import { trackedPaths } from "../../src/vfs/git-index";
+import { gitignoreMatcher } from "../../src/vfs/gitignore";
+import { personalExcludes, trackedPaths } from "../../src/vfs/git-index";
 import { buildWorkspaceSnapshot, createMemorySnapshot, projectSnapshots } from "../../src/vfs/snapshot";
 import { checkWorkspaces, formatAgentSummary } from "../../src/agents/core";
 import { createColorizer } from "../../src/color";
-import { hashFile, readBytes } from "../../src/fsutil";
+import { hashFile, readBytes, READ_LIMIT } from "../../src/fsutil";
 import { getT } from "../../src/i18n";
 import { lintWorkspace } from "../../src/rules/lint";
 import { reportToJSON, renderReport } from "../../src/rules/report";
 import { enginesMajors } from "../../src/rules/validators/lifecycle";
 import { lintRepos, reposBelow } from "../../src/scan";
+import { resolveTaste } from "../../src/taste";
 import { EOL, eolDate, hasEnded, type Product } from "../../src/taste/eol";
 
 const dirs: string[] = [];
@@ -499,5 +502,164 @@ it.runIf(process.platform !== "win32")("counts a tracked file once regardless of
     expect(groups).toHaveLength(1);
     expect(groups[0]!.files).toHaveLength(2);
     expect(groups[0]!.files).toContain("real-copy.bin");
+  }
+});
+
+it("reads each Rust source at most once across overlapping crate scopes, in either lookup order", () => {
+  const rule = FACTS.find((fact) => fact.id === "rustModuleName")!;
+  for (const reverse of [false, true]) for (const primed of [false, true]) {
+    const tree = new Map([
+      ["app/Cargo.toml", ""], ["app/child/Cargo.toml", ""], ["app-other/Cargo.toml", ""],
+      ["app/Outer.rs", ""], ["app/child/Inner.rs", ""], ["app/child/Wrong.rs", ""],
+      ["app/child/src.rs", '#[path = "nested/Inner.rs"]\n#[path = "Outer.rs"]'],
+      ["app-other/src.rs", '#[path = "Wrong.rs"]'],
+    ]);
+    const cached = new Map<string, string[]>();
+    if (primed) cached.set("app/child/src.rs", ["Inner.rs", "Outer.rs"]);
+    const reads: string[] = [];
+    const all = new Set(tree.keys());
+    const queries = ["app/Outer.rs", "app/child/Inner.rs", "app/child/Wrong.rs"];
+    for (const rel of reverse ? queries.reverse() : queries) {
+      const name = rel.split("/").at(-1)!;
+      const result = rule.check({ rel, name, dir: rel.slice(0, -name.length - 1), all, ours: () => true,
+        text: () => tree.get(rel)!, rustPathNames: cached, read(path) { reads.push(path); return tree.get(path)!; },
+      });
+      expect(result).toEqual(name === "Wrong.rs" ? { name: "Wrong" } : undefined);
+    }
+    expect(reads).toHaveLength(new Set(reads).size);
+    expect(reads.includes("app/child/src.rs")).toBe(!primed);
+    expect(reads).not.toContain("app-other/src.rs");
+  }
+});
+
+it("compares all bytes of source copies on both sides of the measurement read limit", async () => {
+  const { root } = repo();
+  for (const size of [8192, READ_LIMIT - 1, READ_LIMIT, READ_LIMIT + 1]) {
+    const bytes = Buffer.alloc(size, 65);
+    bytes.write("// @generated\n");
+    writeFileSync(join(root, "a.ts"), bytes);
+    writeFileSync(join(root, "b.bin"), bytes);
+    bytes[size - 1] = 66;
+    writeFileSync(join(root, "c.ts"), bytes);
+    const report = await lintWorkspace({ root });
+    const copies = report.issues.find((i) => i.message.key === "issue.measure.copies");
+    expect(copies?.details?.groups).toEqual([{ files: ["a.ts", "b.bin"], bytes: size }]);
+  }
+});
+
+it("uses current Rust declarations for measured and unmeasured sources on each fresh scan", async () => {
+  const { root } = repo();
+  writeFileSync(join(root, "Cargo.toml"), "[package]");
+  writeFileSync(join(root, "Alpha.rs"), "");
+  writeFileSync(join(root, "Bravo.rs"), "");
+  for (const padding of [0, 2000]) for (const [declared, other] of [["Alpha", "Bravo"], ["Bravo", "Alpha"]]) {
+    const path = join(root, "lib.rs");
+    writeFileSync(path, " ".repeat(padding) + '#[path = "' + declared + '.rs"] mod owned;');
+    utimesSync(path, 1700000000, 1700000000);
+    const report = await lintWorkspace({ root });
+    const hits = report.issues.filter((i) => i.message.key === "issue.contract.rustModuleName");
+    expect(hits.map((i) => i.message.params?.name)).toEqual([other]);
+  }
+});
+
+it("agrees with Git when the global excludes file is overridden and info/exclude restores a name", () => {
+  const { root, git } = repo();
+  const configDir = mkdtempSync(join(tmpdir(), "chous-excludes-"));
+  dirs.push(configDir);
+  const config = join(configDir, "gitconfig");
+  const env = { ...process.env, GIT_CONFIG_GLOBAL: config, GIT_CONFIG_NOSYSTEM: "1" };
+  const files = ["a.log", "a.tmp", "keep.log", "keep.tmp", "plain.txt"];
+  for (const name of files) writeFileSync(join(root, name), "");
+  for (const ext of ["log", "tmp"]) {
+    const global = join(configDir, "shared-ignore");
+    const local = join(configDir, "local-ignore");
+    writeFileSync(global, "*." + ext + "\n");
+    writeFileSync(local, (ext === "log" ? "*.tmp" : "*.log") + "\n");
+    execFileSync("git", ["config", "--file", config, "core.excludesFile", global]);
+    for (const override of [false, true]) {
+      if (override) git("config", "--local", "core.excludesFile", local);
+      for (const restore of ["log", "tmp"]) {
+        writeFileSync(join(root, ".git/info/exclude"), "!keep." + restore + "\n");
+        const visible = execFileSync("git", ["ls-files", "--others", "--exclude-standard", "-z"], { cwd: root, env, encoding: "utf8" }).split("\0");
+        const matcher = gitignoreMatcher(personalExcludes(root, env));
+        expect(files.filter((name) => !matcher.ignores(name)).sort()).toEqual(visible.filter(Boolean).sort());
+      }
+      if (override) git("config", "--local", "--unset", "core.excludesFile");
+    }
+  }
+});
+
+it("non-object manifests preserve findings from independent files", async () => {
+  const { root } = repo();
+  writeFileSync(join(root, ".nvmrc"), "16");
+  const run = async (value: unknown) => {
+    writeFileSync(join(root, "package.json"), JSON.stringify(value));
+    return (await lintWorkspace({ root, today: "2026-11-25" })).issues.map((i) => [i.displayPath, i.message]);
+  };
+  const expected = await run({});
+  expect(expected.some(([path]) => path === ".nvmrc (Node 16)")).toBe(true);
+  for (const v of [null, true, false, 0, 19, "", "plain", [], [null], [[], 3, {name: "x"}]]) {
+    expect(await run(v)).toEqual(expected);
+  }
+});
+
+it("selects root, workspace and nested rules independently for each supported project shape", () => {
+  const { root } = repo();
+  for (const manifest of [false, true]) {
+    if (manifest) writeFileSync(join(root, "package.json"), "{}");
+    for (const workspacePackage of [false, true]) for (const nestedProject of [false, true]) for (const monorepo of [false, true]) {
+      const { rules, ids } = resolveTaste(root, { workspacePackage, nestedProject, monorepo });
+      expect(ids).toEqual(["base", ...(manifest ? ["js"] : []), ...(manifest && monorepo ? ["monorepo"] : [])]);
+      const inner = workspacePackage || nestedProject;
+      expect(rules.filter((r) => r.kind === "measures")).toHaveLength(inner ? 0 : 1);
+      expect(rules.find((r) => r.kind === "lifecycle")?.workflows).toBe(inner ? undefined : true);
+      expect(rules.find((r) => r.kind === "leftover")?.rootDocs).toBe(!inner);
+      expect(rules.filter((r) => r.kind === "manifest" && r.field === "packageManager")).toHaveLength(manifest && workspacePackage ? 1 : 0);
+      expect(rules.filter((r) => r.kind === "workspace")).toHaveLength(manifest && monorepo ? 1 : 0);
+    }
+  }
+});
+
+it("retries a Rust scope after an interrupted read without caching a partial declaration set", () => {
+  const rule = FACTS.find((fact) => fact.id === "rustModuleName")!;
+  for (const failed of ["a.rs", "z.rs"]) {
+    const all = new Set(["Cargo.toml", "a.rs", "z.rs", "Module.rs"]);
+    let first = true;
+    const f = { rel: "Module.rs", name: "Module.rs", dir: "", all, ours: () => true, text: () => "", read(path: string) {
+      if (first && path === failed) { first = false; throw new Error("read interrupted"); }
+      return path === "z.rs" ? '#[path = "Module.rs"]' : "";
+    } };
+    expect(() => rule.check(f)).toThrow("read interrupted");
+    expect(rule.check(f)).toBeUndefined();
+  }
+});
+
+it("keeps nested copy-group filenames in agent data and JSON when the visible summary reaches its item limit", async () => {
+  for (const count of [2, 5, 49, 50, 51]) {
+    const { root } = repo();
+    const files = Array.from({ length: count }, (_, i) => "copy-" + String(i).padStart(2, "0") + ".bin");
+    for (const name of files) writeFileSync(join(root, name), Buffer.alloc(8192, 65));
+    const report = reportToJSON(await lintWorkspace({ root }), getT("en").t);
+    const copies = report.findings.find((item) => item.key === "issue.measure.copies");
+    expect(copies?.details?.groups).toEqual([{ files, bytes: 8192 }]);
+    const { issues } = await checkWorkspaces({ workspaceRoots: [root], lang: "en" });
+    const issue = issues.find((item) => item.items?.some((name) => name.trim() === files[0]));
+    expect(issue?.items?.slice(1).map((item) => item.trim())).toEqual(files);
+    const summary = formatAgentSummary("en", [issue!]);
+    for (const [i, name] of files.entries()) expect(summary.includes(name)).toBe(i < 49);
+  }
+});
+
+it("measures long sources unless the generated marker fits in the header, while retaining their copy group", async () => {
+  const { root } = repo();
+  const offsets = [0, 150, 1014, 1015, 1024];
+  for (const offset of offsets) {
+    const text = " ".repeat(offset) + "@generated\n" + "abc\n".repeat(1200);
+    for (const name of ["a.ts", "b.ts"]) writeFileSync(join(root, name), text);
+    const { issues } = await lintWorkspace({ root });
+    const long = issues.find((i) => i.message.key === "issue.measure.longFiles");
+    expect(Boolean(long)).toBe(offset + "@generated".length > 1024);
+    expect(issues.find((i) => i.message.key === "issue.measure.copies")?.details?.groups)
+      .toEqual([{ files: ["a.ts", "b.ts"], bytes: text.length }]);
   }
 });

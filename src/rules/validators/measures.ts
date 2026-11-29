@@ -1,13 +1,14 @@
+import { hash } from "node:crypto";
+import type { VfsEntry } from "../../vfs/snapshot";
 import { statSync } from "node:fs";
 import { resolve } from "node:path";
-import { hashFile, readBytes } from "../../fsutil";
+import { hashFile, readBytes, READ_LIMIT } from "../../fsutil";
 import type { IssueMessage, MeasuresRule, Value, Verdict } from "../../types";
 import type { RuleValidatorContext } from "./types";
 import { issueFromRule } from "./types";
 import { MEASURES, ROOT_CONTRACT_DOCS, SOURCE_FILE } from "../../taste/hygiene";
-
-/** A tool says it wrote the file: its name and size are the generator's, not the project's. */
-const GENERATED = /@generated\b|\bDO NOT (EDIT|MODIFY)\b|\b[Gg]enerated\b[^\n]{0,80}\b[Dd]o not (edit|modify)\b/;
+import { GENERATED } from "../../facts/kit";
+import { rememberSource } from "./contracts";
 
 const kib = (bytes: number) => Math.max(1, Math.round(bytes / 1024));
 
@@ -33,12 +34,10 @@ function identity(path: string): { id: string; size: number } | undefined {
  */
 export function mirrorSets(sizes: Map<string, number>, hash: (rel: string) => string | undefined) {
   const FANOUT = 8;
-  const under = new Map<string, number>();
   const index = new Map<string, string[] | null>();
   for (const rel of sizes.keys()) {
     for (let i = rel.indexOf("/"); i > 0; i = rel.indexOf("/", i + 1)) {
       const dir = rel.slice(0, i);
-      under.set(dir, (under.get(dir) ?? 0) + 1);
       const rest = rel.slice(i + 1);
       const list = index.get(rest);
       if (list === null) continue;
@@ -69,6 +68,8 @@ export function mirrorSets(sizes: Map<string, number>, hash: (rel: string) => st
 
   // What each candidate directory holds, in full: common paths count once a pair is judged.
   const wanted = new Set(candidates.flatMap((p) => [p.a, p.b]));
+  const covered = new Map<string, number[]>();
+  if (!wanted.size) return { sets: [], covered };
   const contents = new Map<string, Set<string>>();
   for (const rel of sizes.keys()) {
     for (let i = rel.indexOf("/"); i > 0; i = rel.indexOf("/", i + 1)) {
@@ -98,7 +99,7 @@ export function mirrorSets(sizes: Map<string, number>, hash: (rel: string) => st
       changed.push(rest);
     }
     const shared = identical.length + changed.length;
-    const smallest = Math.min(...dirs.map((d) => under.get(d) ?? 0));
+    const smallest = Math.min(...dirs.map((d) => contents.get(d)!.size));
     const ok = identical.length >= MEASURES.mirrorFiles && identical.length * 2 >= shared && shared * 2 >= smallest;
     return { dirs: [...dirs].sort(), identical, changed, ok };
   };
@@ -126,7 +127,6 @@ export function mirrorSets(sizes: Map<string, number>, hash: (rel: string) => st
   }
 
   // A duplicate group is explained only if all files share a single mirror set and relative path.
-  const covered = new Map<string, number[]>();
   let copyId = 0;
   const result = sets.flatMap((s) => {
     if (!s) return [];
@@ -171,6 +171,7 @@ export function checkMeasures(rule: MeasuresRule, context: RuleValidatorContext)
 
   const files = [...snapshot.byRel.values()].filter((e) => !e.isDir).sort((a, b) => a.relPath.localeCompare(b.relPath));
   const seen = new Set<string>();
+  const sources: VfsEntry[] = [];
   const long: Array<{ path: string; lines: number; bytes: number }> = [];
   const perDir = new Map<string, number>();
   const bySize = new Map<number, string[]>();
@@ -214,7 +215,19 @@ export function checkMeasures(rule: MeasuresRule, context: RuleValidatorContext)
     perDir.set(dir, (perDir.get(dir) ?? 0) + 1);
     // A newline takes at least one byte. Files this small cannot exceed either limit.
     if (size <= MEASURES.sourceLines && size <= MEASURES.sourceBytes) continue;
-    const text = readBytes(entry.absPath, 16 * 1024 * 1024);
+    sources.push(entry);
+  }
+
+  const hashes = new Map<string, string | undefined>();
+  for (const entry of sources) {
+    const rel = entry.relPath;
+    const size = ours.get(rel)!;
+    const text = readBytes(entry.absPath);
+    // Reuse a complete read for same-size copy candidates. Prefixes still need a full hash.
+    if ((bySize.get(size)?.length ?? 0) > 1 && text.length === size && size < READ_LIMIT) {
+      hashes.set(rel, hash("sha256", text));
+    }
+    if (text.length === Math.min(size, READ_LIMIT)) rememberSource(context, rel, text);
     if (GENERATED.test(text.subarray(0, 1024).toString("latin1"))) continue;
     let lines = 0;
     // Line endings are the checkout's, not the content's: Windows turns \n into \r\n.
@@ -239,8 +252,7 @@ export function checkMeasures(rule: MeasuresRule, context: RuleValidatorContext)
     report(`${root}#measure:root`, "./", { key: "issue.measure.crowdedRoot", params: { count: rootFiles, limit: MEASURES.rootFiles } }, "review", "order");
   }
 
-  // Same size first, then the same bytes: most files are never read twice.
-  const hashes = new Map<string, string | undefined>();
+  // Fall back to streaming for unmeasured files and files above the read limit.
   const hashOf = (rel: string) => {
     if (!hashes.has(rel)) hashes.set(rel, hashFile(resolve(root, rel)));
     return hashes.get(rel);
@@ -248,15 +260,9 @@ export function checkMeasures(rule: MeasuresRule, context: RuleValidatorContext)
   const groups: Array<{ files: string[]; bytes: number }> = [];
   for (const [bytes, paths] of bySize) {
     if (paths.length < 2) continue;
-    const byHash = new Map<string, string[]>();
-    for (const rel of paths) {
-      const hash = hashOf(rel);
-      if (!hash) continue;
-      const same = byHash.get(hash);
-      if (same) same.push(rel);
-      else byHash.set(hash, [rel]);
+    for (const [digest, same] of Map.groupBy(paths, hashOf)) {
+      if (digest && same.length > 1) groups.push({ files: same, bytes });
     }
-    for (const same of byHash.values()) if (same.length > 1) groups.push({ files: same, bytes });
   }
   // Whole directories copied: one finding for them, and their files leave the list of copies.
   const mirrors = mirrorSets(ours, hashOf);

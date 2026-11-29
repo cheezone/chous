@@ -75,3 +75,23 @@
             (distinct (= nextState 2) (and (= state 2) (not skipBoth) (not hardOnly)))))
 (check-sat)
 (pop)
+
+; A bounded source read contains the entire string when the source fits
+; strictly below the limit. The digest law requires no assumption about hash collisions.
+(declare-const content String)
+(declare-const limit Int)
+(declare-fun digest (String) String)
+(push)
+(assert (> limit (str.len content)))
+(assert (distinct (digest (str.substr content 0 limit)) (digest content)))
+(check-sat)
+(pop)
+
+; For a fixed parent directory, distinct relative names designate distinct
+; full paths. Counting those files and counting the set of suffixes agree.
+(declare-const otherRel String)
+(push)
+(assert (distinct rel otherRel))
+(assert (= (str.++ dir "/" rel) (str.++ dir "/" otherRel)))
+(check-sat)
+(pop)

@@ -9,9 +9,8 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { tmpdir } from "node:os";
 import { lintWorkspace } from "../../src/rules/lint";
-import { FACT_EOL, PACKAGES, TOOLS } from "../../src/facts";
+import { FACTS, FACT_EOL, PACKAGES, TOOLS } from "../../src/facts";
 import type { Example, Text } from "../../src/facts/define";
-import { CONTRACTS } from "../../src/taste/contracts";
 
 async function findings(files: Example) {
   const root = mkdtempSync(join(tmpdir(), "chous-facts-"));
@@ -38,7 +37,7 @@ describe("the registry", () => {
   it("names each tool and each fact once, beside the contracts not yet moved", () => {
     const tools = TOOLS.map((t) => t.id);
     expect(new Set(tools).size).toBe(tools.length);
-    const ids = CONTRACTS.map((c) => c.id);
+    const ids = FACTS.map((c) => c.id);
     expect(new Set(ids).size).toBe(ids.length);
   });
 });

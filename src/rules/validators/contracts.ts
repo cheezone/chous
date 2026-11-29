@@ -4,7 +4,16 @@ import type { ContractsRule } from "../../types";
 import type { MessageKey } from "../../i18n";
 import type { RuleValidatorContext } from "./types";
 import { issueFromRule } from "./types";
-import { CONTRACTS, type ContractFile } from "../../taste/contracts";
+import { FACTS } from "../../facts";
+import { rustPathNames } from "../../facts/tools/rust/rust";
+import type { ContractFile } from "../../facts/kit";
+
+/** Keep the contract evidence from an already-read source, without retaining the file body. */
+export function rememberSource(context: RuleValidatorContext, rel: string, bytes: Buffer): void {
+  if (!rel.endsWith(".rs")) return;
+  const declarations = context.rustPathNames ??= new Map();
+  declarations.set(rel, bytes.includes("#[path") ? rustPathNames(bytes.toString("utf8")) : []);
+}
 
 /** Runs every contract over each file: the facts in src/facts/. */
 export function checkContracts(rule: ContractsRule, context: RuleValidatorContext): void {
@@ -12,7 +21,7 @@ export function checkContracts(rule: ContractsRule, context: RuleValidatorContex
   const files = [...snapshot.byRel.values()].filter((e) => !e.isDir);
   const all = new Set(files.map((e) => e.relPath));
 
-  const groups = new Map<string, { contract: (typeof CONTRACTS)[number]; count: number; first: string; params: Record<string, string | number>; files: string[] }>();
+  const groups = new Map<string, { contract: (typeof FACTS)[number]; count: number; first: string; params: Record<string, string | number>; files: string[] }>();
 
   for (const entry of files) {
     const rel = entry.relPath;
@@ -24,10 +33,11 @@ export function checkContracts(rule: ContractsRule, context: RuleValidatorContex
       dir: rel.includes("/") ? rel.slice(0, rel.lastIndexOf("/")) : "",
       text: () => (text ??= readText(entry.absPath)),
       all,
+      rustPathNames: context.rustPathNames,
       ours: (other) => !context.snapshot.notOurs.test(other),
       read: (other) => (all.has(other) ? readText(resolve(root, other)) : ""),
     };
-    for (const contract of CONTRACTS) {
+    for (const contract of FACTS) {
       if (!contract.match.test(rel)) continue;
       let params: ReturnType<typeof contract.check>;
       try {

@@ -16,6 +16,8 @@ export type ContractFile = {
   ours(rel: string): boolean;
   /** Text of another file of the project, by relative path ("" when absent). */
   read(rel: string): string;
+  /** Rust path declarations already read during source measurement, relative to this project. */
+  rustPathNames?: ReadonlyMap<string, string[]>;
 };
 
 /**
@@ -43,7 +45,7 @@ export const projectOf = (file: ContractFile) => nearest(file, "package.json") ?
  */
 export const generated = (file: ContractFile) => GENERATED.test(file.text().slice(0, 1024));
 // Markers as tools write them: case matters, so prose about "generated code" is not one.
-const GENERATED = /@generated\b|\bDO NOT (EDIT|MODIFY)\b|\b[Gg]enerated\b[^\n]{0,80}\b[Dd]o not (edit|modify)\b/;
+export const GENERATED = /@generated\b|\bDO NOT (EDIT|MODIFY)\b|\b[Gg]enerated\b[^\n]{0,80}\b[Dd]o not (edit|modify)\b/;
 
 /** JSON with comments and trailing commas, as tsconfig allows. */
 export function parseJsonc(text: string): any {

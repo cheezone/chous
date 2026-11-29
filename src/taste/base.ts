@@ -1,24 +1,23 @@
-import { taste } from "./define";
+import { absentIn } from "../facts";
+import type { Rule } from "../types";
 
-/**
- * Every repository. What chous stands for is in docs/manifesto.md; each rule
- * here names the value it keeps.
- */
-export function base(opts: { workspacePackage?: boolean } = {}) {
-  const t = taste("base");
-
-  t.lifecycle({ workflows: !opts.workspacePackage });
-  t.artifacts();
-  t.leftovers({ rootDocs: !opts.workspacePackage });
-  // Counted once, over the whole repository.
-  if (!opts.workspacePackage) t.measures();
-  t.twins();
-  t.contracts();
-
-  t.no([".chous", ".chousignore"], { reason: "reason.chousConfig", value: "cleanliness" });
-
-  // Files their own tools call personal, local or legacy: src/facts/tools/ (`absent`).
-  t.absent("base");
-
-  return t.rules;
+/** Every repository. The root counts files and checks workflows on behalf of its packages. */
+export function base(opts: { workspacePackage?: boolean } = {}): Rule[] {
+  const source = { taste: "base" };
+  const root = !opts.workspacePackage;
+  const rules: Rule[] = [
+    { kind: "lifecycle", value: "modernity", ...(root ? { workflows: true } : {}), source },
+    { kind: "artifacts", value: "cleanliness", source },
+    { kind: "leftover", value: "cleanliness", rootDocs: root, source },
+  ];
+  if (root) rules.push({ kind: "measures", value: "order", source });
+  rules.push(
+    { kind: "twins", value: "order", source },
+    { kind: "contracts", value: "convention", source },
+    { kind: "no", names: [".chous", ".chousignore"], reason: "reason.chousConfig", value: "cleanliness", source },
+  );
+  for (const fact of absentIn("base")) {
+    rules.push({ kind: "no", names: [...fact.names], reason: `reason.${fact.id}`, value: fact.value, source });
+  }
+  return rules;
 }
