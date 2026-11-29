@@ -28,10 +28,11 @@ function setting(tokens: string[], attr: string): boolean | null | undefined {
 function compile(pattern: string, base: string): ((rel: string) => boolean) | undefined {
   if (!pattern || pattern.endsWith("/")) return undefined; // a directory pattern names no file
   const anchored = pattern.includes("/");
-  const glob = `${base}${anchored ? pattern.replace(/^\//, "") : `**/${pattern}`}`;
+  const glob = anchored ? pattern.replace(/^\//, "") : `**/${pattern}`;
   try {
     // Git has no braces or extglobs: `{a,b}` is literal there, and never expands here.
-    return picomatch(glob, { dot: true, nobrace: true, noextglob: true });
+    const match = picomatch(glob, { dot: true, nobrace: true, noextglob: true });
+    return base ? (rel) => rel.startsWith(base) && match(rel.slice(base.length)) : match;
   } catch {
     return undefined;
   }

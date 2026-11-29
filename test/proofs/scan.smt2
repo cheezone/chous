@@ -60,3 +60,18 @@
                   (+ (+ files (ite isDir 0 1)) (+ directories (ite isDir 1 0)))))
 (check-sat)
 (pop)
+
+; The full walk replaces two traversals. 0 = neither traversal enters this
+; directory, 1 = only the ignore-file walk enters it, 2 = both enter it.
+; The root starts at 2. Verify the induction step for arbitrary depths.
+(declare-const state Int)
+(declare-const skipBoth Bool)
+(declare-const hardOnly Bool)
+(define-fun nextState () Int (ite (or (= state 0) skipBoth) 0
+  (ite (or (= state 1) hardOnly) 1 2)))
+(push)
+(assert (and (>= state 0) (<= state 2)))
+(assert (or (distinct (> nextState 0) (and (> state 0) (not skipBoth)))
+            (distinct (= nextState 2) (and (= state 2) (not skipBoth) (not hardOnly)))))
+(check-sat)
+(pop)

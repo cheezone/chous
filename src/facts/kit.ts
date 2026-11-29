@@ -24,12 +24,12 @@ export type ContractFile = {
  * Undefined when there is none.
  */
 export function nearest(file: ContractFile, name: string): string | undefined {
-  const parts = file.dir ? file.dir.split("/") : [];
-  for (let i = parts.length; i >= 0; i--) {
-    const prefix = parts.slice(0, i).map((p) => `${p}/`).join("");
-    if (file.all.has(`${prefix}${name}`)) return prefix;
+  let prefix = file.dir ? file.dir + "/" : "";
+  while (!file.all.has(prefix + name)) {
+    if (!prefix) return undefined;
+    prefix = prefix.slice(0, prefix.lastIndexOf("/", prefix.length - 2) + 1);
   }
-  return undefined;
+  return prefix;
 }
 
 /** The project a file belongs to: the directory of its nearest package.json, or the root. */

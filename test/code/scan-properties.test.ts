@@ -1,9 +1,10 @@
 import { createHash } from "node:crypto";
 import { execFileSync } from "node:child_process";
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, utimesSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, expect, it } from "vitest";
+import { nearest } from "../../src/facts/kit";
 import { mirrorSets } from "../../src/rules/validators/measures";
 import { trackedPaths } from "../../src/vfs/git-index";
 import { buildWorkspaceSnapshot, createMemorySnapshot, projectSnapshots } from "../../src/vfs/snapshot";
@@ -333,5 +334,170 @@ it("hashes all bytes and reads precisely the requested head or tail around chunk
       expect(readBytes(path, n)).toEqual(bytes.subarray(0, n));
       expect(readBytes(path, n, true)).toEqual(bytes.subarray(Math.max(0, size - n)));
     }
+  }
+});
+
+it("agrees with Git when nested attribute and ignore files live under literal pattern characters", async () => {
+  const { root, git } = repo();
+  const pairs: [string, string][] = [["d[1]", "d1"], ["!d", "d"], ["#src", "src"], ["(one)", "one"]];
+  if (process.platform !== "win32") pairs.push(["a*b", "aZZb"], ["a?b", "axb"], ["a\\b", "ab"]);
+  const paths: string[] = [];
+  for (const [literal, sibling] of pairs) {
+    for (const dir of [literal, sibling]) {
+      mkdirSync(join(root, dir, "sub"), { recursive: true });
+      for (const rel of ["main.ts", "sub/main.ts", "sub/keep.ts", "extra.md"]) {
+        const path = dir + "/" + rel;
+        writeFileSync(join(root, path), "");
+        paths.push(path);
+      }
+    }
+    writeFileSync(join(root, literal, ".gitignore"), "*.ts\n!sub/keep.ts\n");
+    writeFileSync(join(root, literal, ".gitattributes"), "*.ts linguist-vendored\nsub/keep.ts -linguist-vendored\n");
+  }
+  const visible = new Set(git("ls-files", "-o", "--exclude-standard", "-z").split("\0"));
+  const attrs = git("check-attr", "-z", "linguist-vendored", "--", ...paths).split("\0");
+  const snapshot = await buildWorkspaceSnapshot({ root });
+  for (let i = 0; i < paths.length; i++) {
+    const path = paths[i]!;
+    expect(snapshot.exists(path), path).toBe(visible.has(path));
+    expect(snapshot.notOurs.test(path), path).toBe(attrs[i * 3 + 2] === "set");
+  }
+});
+
+it("keeps markers in hard-excluded directories discoverable at each eligible parent", async () => {
+  const { root, git } = repo();
+  for (const parent of ["plain", "nested/project", "中文", "d[1]"]) {
+    mkdirSync(join(root, parent, "build", "tmp"), { recursive: true });
+    writeFileSync(join(root, parent, "build.gradle"), "");
+    writeFileSync(join(root, parent, "build", ".gitignore"), "*.tmp\n");
+    writeFileSync(join(root, parent, "build", "tracked.tmp"), "data");
+    git("add", "-f", parent + "/build/tracked.tmp");
+  }
+  const result = await lintWorkspace({ root });
+  for (const parent of ["plain", "nested/project", "中文", "d[1]"]) {
+    expect(result.issues.filter((i) => i.message.key === "issue.leak.artifact" && i.displayPath === parent + "/build/")).toHaveLength(1);
+    expect(result.issues.some((i) => i.message.key === "issue.leftover.ignoredTracked" && i.displayPath === parent + "/build/tracked.tmp")).toBe(true);
+  }
+});
+
+it("uses literal cwd boundaries and keeps scoped glob queries independent of cache order", () => {
+  const { root } = repo();
+  const snap = createMemorySnapshot(root, { app: { "a.md": "", "a.ts": "" }, apr: { "a.ts": "" } });
+  // A NUL in one exact pattern must never alias a pair of valid patterns.
+  for (const dir of ["app", "apr"]) {
+    const names = ["a.ts", "a.md"];
+    expect(snap.match(names.join("\0"), { cwd: dir })).toEqual([]);
+    expect(snap.match(names, { cwd: dir })).toEqual(names.filter((n) => snap.exists(join(dir, n))).map((n) => join(root, dir, n)));
+    expect(snap.match("@(app|apr)/*.ts")).toEqual(["app", "apr"].map((d) => join(root, d, "a.ts")));
+  }
+});
+
+it("attributes a literal runtime pin to its workflow step and Docker stage across equivalent spellings", async () => {
+  const { root } = repo();
+  const workflow = join(root, ".github", "workflows");
+  mkdirSync(workflow, { recursive: true });
+  for (const version of ["14", "16", "18"]) for (const newline of ["\n", "\r\n"]) {
+    const pin = version + ".0.0";
+    writeFileSync(join(workflow, "ci.yml"), [
+      "jobs:", "  test:", "    steps:", "      - uses: actions/setup-node@v4",
+      "        with:", "          node-version: '" + pin + "'", "      - uses: example/another@v1",
+      "        with:", "          node-version: '10'", "      - uses: actions/setup-node@v4",
+      "        with:", "          node-version: ${{ matrix.node }}",
+    ].join(newline));
+    writeFileSync(join(root, "Dockerfile"), [
+      "ARG RUNTIME=" + pin, "FROM --platform=linux/amd64 registry.example:5000/library/node:${RUNTIME}-alpine AS build",
+      "FROM scratch",
+    ].join(newline));
+    const { issues } = await lintWorkspace({ root, today: "2026-11-25" });
+    expect(issues.filter((i) => i.ruleKind === "lifecycle").map((i) => i.displayPath).sort())
+      .toEqual([".github/workflows/ci.yml", "Dockerfile"].map((file) => file + " (Node " + version + ")"));
+  }
+});
+
+it("checks marked outputs in owned trees and skips them in nested fixture and vendor trees", async () => {
+  const { root } = repo();
+  const expected: string[] = [];
+  for (const prefix of ["", "nested/"]) for (const parent of ["src", "vendor", "tests/fixtures", "testdata", "vendor-tools"]) {
+    const dir = prefix + parent + "/app";
+    mkdirSync(join(root, dir, "coverage"), { recursive: true });
+    writeFileSync(join(root, dir, "coverage", "lcov.info"), "");
+    if (parent === "src" || parent === "vendor-tools") expected.push(dir + "/coverage/");
+  }
+  const { issues } = await lintWorkspace({ root });
+  expect(issues.filter((i) => i.message.key === "issue.leak.artifact").map((i) => i.displayPath).sort()).toEqual(expected.sort());
+});
+
+it("uses the nearest enclosing manifest at every depth, including the root and missing case", () => {
+  const parts = ["one", "one-more", "one", "[pkg]", "包"];
+  const parents = Array.from({ length: parts.length + 1 }, (_, n) => parts.slice(0, n).join("/"));
+  const marker = "Cargo.toml";
+  for (let mask = 0; mask < 2 ** parents.length; mask++) {
+    const marked = parents.filter((_, index) => mask & (1 << index));
+    const prefix = (dir: string) => dir ? dir + "/" : "";
+    const all = new Set([...marked.map((dir) => prefix(dir) + marker), "one-more/Cargo.toml"]);
+    for (const [i, dir] of parents.entries()) {
+      const file = { all, dir, rel: prefix(dir) + "lib.rs", name: "lib.rs", text: () => "", read: () => "", ours: () => true };
+      const nearestDir = parents.slice(0, i + 1).reverse().find((p) => marked.includes(p));
+      expect(nearest(file, marker)).toBe(nearestDir === undefined ? undefined : prefix(nearestDir));
+    }
+  }
+});
+
+it("distinguishes copies that first differ at any sampled byte even when their size and timestamps match", async () => {
+  const { root } = repo();
+  const original = Buffer.alloc(8192, 65);
+  for (const name of ["first.bin", "second.bin"]) writeFileSync(join(root, name), original);
+  for (const at of [-1, 0, 511, 4095, 4096, 8191, -1]) {
+    const bytes = Buffer.from(original);
+    if (at >= 0) bytes[at] = 66;
+    writeFileSync(join(root, "second.bin"), bytes);
+    for (const file of ["first.bin", "second.bin"]) utimesSync(join(root, file), 1700000000, 1700000000);
+    const { issues } = await lintWorkspace({ root });
+    const copies = issues.find((i) => i.message.key === "issue.measure.copies");
+    expect(copies?.details?.groups ?? []).toEqual(at < 0 ? [{ files: ["first.bin", "second.bin"], bytes: original.length }] : []);
+  }
+});
+
+it("selects and skips literal directory names independently of similarly spelled siblings", async () => {
+  const { root } = repo();
+  for (const dir of ["pkg[1]", "pkg1", "(pkg)"]) {
+    mkdirSync(join(root, dir));
+    writeFileSync(join(root, dir, "child.ts"), "");
+  }
+  for (const rel of ["pkg[1]", "./pkg[1]", "pkg[1]/"]) {
+    const selected = await buildWorkspaceSnapshot({ root, relevantDirs: new Set([rel]) });
+    const skipped = await buildWorkspaceSnapshot({ root, skipDirs: [rel] });
+    for (const name of ["pkg[1]", "pkg1", "(pkg)"]) {
+      expect(selected.exists(name + "/child.ts")).toBe(name === "pkg[1]");
+      expect(skipped.exists(name + "/child.ts")).toBe(name !== "pkg[1]");
+    }
+  }
+});
+
+it("matches descendants of a literal globstar prefix without including the prefix directory itself", () => {
+  const { root } = repo();
+  const snap = createMemorySnapshot(root, { src: { sub: { "main.ts": "" }, empty: "dir" } });
+  for (const cwd of [".", "src"]) for (const onlyFiles of [false, true]) {
+    const path = cwd === "." ? "src/sub" : "sub";
+    expect(snap.match(path + "/**", { cwd, onlyFiles })).toEqual([join(root, "src", "sub", "main.ts")]);
+  }
+});
+
+it.runIf(process.platform !== "win32")("counts a tracked file once regardless of its number of internal symlink aliases", async () => {
+  const { root, git } = repo();
+  const content = "x".repeat(8192);
+  writeFileSync(join(root, "original.bin"), content);
+  writeFileSync(join(root, "real-copy.bin"), content);
+  for (const index of [0, 1, 2, 3]) {
+    const alias = "alias-" + index + ".bin";
+    symlinkSync(index === 0 ? "original.bin" : "alias-" + (index - 1) + ".bin", join(root, alias));
+    git("add", "--", alias);
+    const snapshot = await buildWorkspaceSnapshot({ root });
+    expect(snapshot.exists(alias)).toBe(true);
+    const { issues } = await lintWorkspace({ root });
+    const groups = issues.find((i) => i.message.key === "issue.measure.copies")?.details?.groups as { files: string[] }[];
+    expect(groups).toHaveLength(1);
+    expect(groups[0]!.files).toHaveLength(2);
+    expect(groups[0]!.files).toContain("real-copy.bin");
   }
 });

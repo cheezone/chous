@@ -1,4 +1,5 @@
 import { existsSync, readdirSync } from "node:fs";
+import { mayContainArtifacts } from "../../vfs/snapshot";
 import { readBytes, readTail, readText } from "../../fsutil";
 import { join, resolve } from "node:path";
 import type { ArtifactsRule, IssueMessage, LeftoverRule, TwinsRule, Verdict } from "../../types";
@@ -59,10 +60,10 @@ export function checkArtifacts(rule: ArtifactsRule, context: RuleValidatorContex
   const within = (rel: string) => reported.some((dir) => rel === dir || rel.startsWith(`${dir}/`));
 
   for (const parent of parents) {
-    if (context.snapshot.notOurs.test(`${parent}/`)) continue;
+    const parentAbs = resolve(root, parent);
+    if (!mayContainArtifacts(snapshot, parentAbs) || snapshot.notOurs.test(`${parent}/`)) continue;
     // An artifact's own contents are not candidates for more artifacts.
     if (ARTIFACT_DIRS.some(({ dir }) => parent === dir || parent.endsWith(`/${dir}`) || parent.includes(`/${dir}/`) || parent.startsWith(`${dir}/`))) continue;
-    const parentAbs = resolve(root, parent);
     for (const { dir, when, unless, marker, markerMatch, built } of ARTIFACT_DIRS) {
       const rel = parent ? `${parent}/${dir}` : dir;
       if (!existsSync(join(parentAbs, dir)) || ignored(rel)) continue;

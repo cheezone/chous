@@ -9,6 +9,11 @@ import { PACKAGES, TOOLS } from "../src/facts";
 import type { Source, Text } from "../src/facts/define";
 import type { Value } from "../src/types";
 
+/** Git may check individual lines out with CRLF; their text still has to match. */
+export function catalogMatches(checkedOut: string, expected: string): boolean {
+  return checkedOut.replace(/\r\n/g, "\n") === expected;
+}
+
 type Lang = "en" | "zh";
 
 const WORDS = {

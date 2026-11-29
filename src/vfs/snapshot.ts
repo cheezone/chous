@@ -1,37 +1,57 @@
-import { existsSync, realpathSync, statSync } from "node:fs";
+import { existsSync, readdirSync, realpathSync, statSync } from "node:fs";
 import { basename, join, resolve, sep } from "node:path";
 import ignore from "ignore";
 import picomatch from "picomatch";
 import { getPackages } from "@manypkg/get-packages";
-import { loadGitIgnorePatterns, readText, toDisplayPath, walkGlob } from "../fsutil";
+import { gitIgnorePatternsFrom, loadGitIgnorePatterns, readText, toDisplayPath, walkGlob } from "../fsutil";
 import { personalExcludes, tracked as gitTracked } from "./git-index";
 import { gitignoreMatcher } from "./gitignore";
 import { declaredNotOurs } from "./gitattributes";
-import { NOT_OURS } from "../taste/hygiene";
+import { ARTIFACT_DIRS, NOT_OURS } from "../taste/hygiene";
 import type { PackageManagerName } from "../types";
 
-/** Always skip VCS / dependency trees even if a project gitignore forgets them. */
-const HARD_IGNORE = ["**/.git/**", "**/.svn/**", "**/.hg/**", "**/node_modules/**", "**/dist/**", "**/build/**"];
+const HARD_DIRS = new Set([".git", ".svn", ".hg", "node_modules", "dist", "build"]);
 
-/**
- * Extract a static directory prefix for pruning the in-memory scan.
- * e.g. app/components/** / *.vue -> app/components/
- * Patterns without a directory prefix (*.md, ** / *.vue) return null.
- */
-function staticDirPrefix(pattern: string): string | null {
-  const cleaned = pattern.replace(/^\.\//, "");
-  const special = cleaned.search(/[*?{[]/);
-  if (special <= 0) return null;
-  const before = cleaned.slice(0, special);
-  const slash = before.lastIndexOf("/");
-  if (slash < 0) return null;
-  return before.slice(0, slash + 1);
+const artifactNames = new Set(ARTIFACT_DIRS.map(({ dir }) => dir));
+const artifactFree = new WeakMap<WorkspaceSnapshot, Set<string>>();
+
+/** Unknown directories (shallow scans, tracked links) still get checked on disk. */
+export function mayContainArtifacts(snapshot: WorkspaceSnapshot, absolute: string): boolean {
+  return !artifactFree.get(snapshot)?.has(absolute);
 }
 
-/** True when pattern can only match root-level (cwd-level) names, e.g. `*.md`, `README*`. */
-function isSingleSegmentGlob(pattern: string): boolean {
-  const cleaned = pattern.replace(/^\.\//, "");
-  return !cleaned.includes("/") && !cleaned.includes("**");
+/** Discover visible files and nested ignore files in the same directory read. */
+function walkTree(root: string, skip: string[]) {
+  const files: string[] = [];
+  const ignores: string[] = [];
+  const excluded = new Set(skip.map(normalizeRel));
+  const free = new Set<string>();
+  const pending = [{ dir: "", visible: true }];
+  while (pending.length) {
+    const { dir, visible } = pending.pop()!;
+    const absolute = resolve(root, dir);
+    let entries;
+    try {
+      entries = readdirSync(absolute, { withFileTypes: true });
+    } catch {
+      continue;
+    }
+    // Non-ASCII names may have filesystem-specific case aliases. Probe those directories normally.
+    if (entries.every(({ name }) => /^[a-z0-9_. -]+$/i.test(name) && !artifactNames.has(name.toLowerCase()))) free.add(absolute);
+    for (const entry of entries) {
+      const name = entry.name;
+      const rel = dir ? dir + "/" + name : name;
+      if (entry.isDirectory()) {
+        if (name !== ".git" && name !== "node_modules" && !excluded.has(rel)) {
+          pending.push({ dir: rel, visible: visible && !HARD_DIRS.has(name) });
+        }
+      } else if (entry.isFile()) {
+        if (visible && !HARD_DIRS.has(name) && !excluded.has(rel)) files.push(rel);
+        if (name === ".gitignore") ignores.push(rel);
+      }
+    }
+  }
+  return { files, patterns: gitIgnorePatternsFrom(root, ignores), free };
 }
 
 export type VfsEntry = {
@@ -265,52 +285,51 @@ function toAbs(root: string, relOrAbs: string): string {
 }
 
 function buildMatchers(root: string, byRel: Map<string, VfsEntry>, byAbs: Map<string, VfsEntry>) {
-  const exists = (relOrAbs: string): boolean => {
-    const abs = toAbs(root, relOrAbs);
-    if (byAbs.has(abs)) return true;
-    const rel = normalizeRel(toDisplayPath(abs, root));
-    return byRel.has(rel) || abs === root;
+  const lookup = (abs: string) => byAbs.get(abs) ?? byRel.get(normalizeRel(toDisplayPath(abs, root)));
+  const exists = (path: string) => {
+    const abs = toAbs(root, path);
+    return abs === root || lookup(abs) !== undefined;
+  };
+  const isDirectory = (path: string) => {
+    const abs = toAbs(root, path);
+    return abs === root || lookup(abs)?.isDir === true;
   };
 
-  const isDirectory = (relOrAbs: string): boolean => {
-    const abs = toAbs(root, relOrAbs);
-    if (abs === root) return true;
-    const entry = byAbs.get(abs);
-    if (entry) return entry.isDir;
-    const rel = normalizeRel(toDisplayPath(abs, root));
-    return byRel.get(rel)?.isDir ?? false;
-  };
-
-  // Parent relPath ("." for root) -> direct children
-  const childrenIndex = new Map<string, VfsEntry[]>();
-  /** First path segment -> all entries under that top-level branch (for prefix prune). */
-  const byFirstSeg = new Map<string, VfsEntry[]>();
+  const children = new Map<string, VfsEntry[]>();
   for (const entry of byRel.values()) {
-    const parentRel = entry.relPath.includes("/")
-      ? entry.relPath.slice(0, entry.relPath.lastIndexOf("/"))
-      : ".";
-    const list = childrenIndex.get(parentRel);
+    const slash = entry.relPath.lastIndexOf("/");
+    const parent = slash < 0 ? "." : entry.relPath.slice(0, slash);
+    const list = children.get(parent);
     if (list) list.push(entry);
-    else childrenIndex.set(parentRel, [entry]);
-
-    const seg = entry.relPath.split("/")[0]!;
-    if (seg && seg !== ".") {
-      const branch = byFirstSeg.get(seg);
-      if (branch) branch.push(entry);
-      else byFirstSeg.set(seg, [entry]);
+    else children.set(parent, [entry]);
+  }
+  const sorted = new Set<string>();
+  const listDir = (path: string): VfsEntry[] => {
+    const key = normalizeRel(toDisplayPath(toAbs(root, path), root));
+    const list = children.get(key);
+    if (!list) return [];
+    if (!sorted.has(key)) {
+      list.sort((a, b) => a.name.localeCompare(b.name));
+      sorted.add(key);
     }
-  }
-  for (const list of childrenIndex.values()) {
-    list.sort((a, b) => a.name.localeCompare(b.name));
-  }
-
-  const listDir = (relOrAbs: string): VfsEntry[] => {
-    const abs = toAbs(root, relOrAbs);
-    const key = abs === root ? "." : normalizeRel(toDisplayPath(abs, root));
-    return childrenIndex.get(key) ?? [];
+    return list;
   };
 
-  const childrenOf = listDir;
+  // Prefix globs can skip unrelated top-level branches. Ordinary lint runs never need this index.
+  let branches: Map<string, VfsEntry[]> | undefined;
+  function branch(name: string) {
+    if (!branches) {
+      branches = new Map();
+      for (const entry of byRel.values()) {
+        const slash = entry.relPath.indexOf("/");
+        const key = slash < 0 ? entry.relPath : entry.relPath.slice(0, slash);
+        const list = branches.get(key);
+        if (list) list.push(entry);
+        else branches.set(key, [entry]);
+      }
+    }
+    return branches.get(name) ?? [];
+  }
 
   /** Memoize glob results — validators often re-query the same patterns. */
   const matchCache = new Map<string, string[]>();
@@ -319,7 +338,7 @@ function buildMatchers(root: string, byRel: Map<string, VfsEntry>, byAbs: Map<st
     const patterns = (Array.isArray(pattern) ? pattern : [pattern]).map((p) =>
       p.replace(/\{([^}]+)\}/g, (_m, content: string) => `{${content.replace(/,\s+/g, ",")}}`)
     );
-    const cacheKey = `${opts?.cwd ?? ""}|${opts?.onlyFiles ?? true}|${patterns.join("\0")}`;
+    const cacheKey = JSON.stringify([opts?.cwd ?? "", opts?.onlyFiles ?? true, patterns]);
     const cached = matchCache.get(cacheKey);
     if (cached) return cached;
     const cwdAbs = opts?.cwd ? toAbs(root, opts.cwd) : root;
@@ -350,40 +369,16 @@ function buildMatchers(root: string, byRel: Map<string, VfsEntry>, byAbs: Map<st
       // Keep tinyglobby-compatible semantics: `*` does not cross `/`, only `**` does.
       const normalizedPat = matchPat.replace(/^\.\//, "");
       const isMatch = picomatch(normalizedPat, { dot: true });
-      const prefix = staticDirPrefix(normalizedPat);
-      const singleSeg = isSingleSegmentGlob(normalizedPat);
-
-      // Root-level globs (*.md, package.json, …) only need direct children — O(dir) not O(tree).
-      if (singleSeg) {
-        const parentKey = cwdRel || ".";
-        for (const entry of childrenIndex.get(parentKey) ?? []) {
-          if (onlyFiles && entry.isDir) continue;
-          if (isMatch(entry.name)) results.push(entry.absPath);
-        }
-        continue;
-      }
-
-      // Prefix-pruned scan: skip unrelated top-level branches via first-segment index.
-      const firstSeg = prefix?.split("/")[0];
-      const scoped: Iterable<VfsEntry> =
-        firstSeg && !cwdRel ? (byFirstSeg.get(firstSeg) ?? []) : byRel.values();
-
-      for (const entry of scoped) {
-        const rel = entry.relPath;
-        if (onlyFiles && entry.isDir) continue;
-
-        let candidate = rel;
-        if (cwdRel) {
-          if (rel === cwdRel) continue;
-          if (!rel.startsWith(cwdRel + "/")) continue;
-          candidate = rel.slice(cwdRel.length + 1);
-        }
-
-        if (prefix && !candidate.startsWith(prefix)) continue;
-
-        if (isMatch(candidate)) {
-          results.push(entry.absPath);
-        }
+      const direct = !normalizedPat.includes("/") && !normalizedPat.includes("**");
+      const base = cwdRel ? cwdRel + "/" : "";
+      // A literal directory prefix selects descendants. Leave extglobs and escapes to picomatch.
+      const prefix = direct ? "" : /^(?:[\w. -]+\/)+/.exec(normalizedPat)?.[0] ?? "";
+      const scope = base + prefix;
+      const first = scope.split("/", 1)[0];
+      const entries = direct ? listDir(cwdAbs) : first ? branch(first) : byRel.values();
+      for (const entry of entries) {
+        if ((onlyFiles && entry.isDir) || !entry.relPath.startsWith(scope)) continue;
+        if (isMatch(entry.relPath.slice(base.length))) results.push(entry.absPath);
       }
     }
 
@@ -392,7 +387,7 @@ function buildMatchers(root: string, byRel: Map<string, VfsEntry>, byAbs: Map<st
     return unique;
   };
 
-  return { exists, isDirectory, listDir, childrenOf, match };
+  return { exists, isDirectory, listDir, childrenOf: listDir, match };
 }
 
 export type BuildSnapshotOptions = {
@@ -412,58 +407,23 @@ export type BuildSnapshotOptions = {
 export async function buildWorkspaceSnapshot(opts: BuildSnapshotOptions): Promise<WorkspaceSnapshot> {
   const { root, rootOnly, relevantDirs } = opts;
   // A glob pattern matches its own syntax: a folder named `a[1]` must not become a character class.
-  const skip = (opts.skipDirs ?? []).map((d) => `${d.replace(/[\\*?[\]{}()!]/g, "\\$&")}/**`);
+  const literalDir = (dir: string) => normalizeRel(dir).replace(/[\\*?[\]{}()!]/g, "\\$&");
+  const skip = (opts.skipDirs ?? []).map((dir) => `${literalDir(dir)}/**`);
 
-  // Walker ignores must stay tiny — same idea as the old engine (3 hard dirs).
-  // Pushing the full gitignore (100+ rules) into tinyglobby makes every path
-  // pay micromatch×N during the walk and was a major remaining regression.
-  // Every walk below passes `followSymbolicLinks: false`: a symlink is committed as a link, so chous
-  // never walks into what it points to (`/`, `~`, `../secret`).
-  const walkIgnore = [...HARD_IGNORE, ...skip];
-
-  let globPattern: string | string[];
-  if (relevantDirs && relevantDirs.size > 0) {
-    const pats = ["*"];
-    for (const dir of relevantDirs) {
-      if (dir === "." || dir === "") continue;
-      pats.push(`${dir}/**/*`);
-      pats.push(dir);
-    }
-    globPattern = pats;
-  } else if (rootOnly) {
-    globPattern = "*";
-  } else {
-    globPattern = "**/*";
-  }
-
-  // Shallow scans must include directories (allow/has on `src`, etc.). Deep scans
-  // infer dirs as parents of files and skip a second onlyDirectories walk.
-  const shallow = Boolean(rootOnly) || Boolean(relevantDirs && relevantDirs.size > 0);
-
-  const [patterns, fileMatches, dirMatches, workspace] = await Promise.all([
-    // Shallow/root-only scans only need the root .gitignore — avoid walking
-    // every nested .gitignore on 10k-file monorepos (was a multi-second tax).
-    loadGitIgnorePatterns(root, { rootOnly: Boolean(rootOnly) && !relevantDirs?.size, skip }),
-    walkGlob(globPattern, {
-      cwd: root,
-      absolute: false,
-      dot: true,
-      onlyFiles: true,
-      ignore: walkIgnore,
-      followSymbolicLinks: false,
-    }),
-    shallow
-      ? walkGlob(rootOnly ? "*" : globPattern, {
-          cwd: root,
-          absolute: true,
-          dot: true,
-          onlyDirectories: true,
-          ignore: walkIgnore,
-          followSymbolicLinks: false,
-        })
-      : Promise.resolve([] as string[]),
-    // looksLikeMonorepo short-circuits @manypkg on single-package repos
-    listWorkspacePackages(root, opts.skipDirs),
+  const walkIgnore = [...HARD_DIRS].map((name) => `**/${name}/**`).concat(skip);
+  const selected = [...(relevantDirs ?? [])].map(literalDir).filter((dir) => dir !== ".");
+  const globPattern = ["*", ...selected.flatMap((dir) => [dir, `${dir}/**/*`])];
+  const shallow = Boolean(rootOnly || relevantDirs?.size);
+  const globOptions = { cwd: root, dot: true, ignore: walkIgnore, followSymbolicLinks: false } as const;
+  const entries = shallow
+    ? Promise.all([
+        loadGitIgnorePatterns(root, { rootOnly: Boolean(rootOnly) && !relevantDirs?.size, skip }),
+        walkGlob(globPattern, globOptions),
+        walkGlob(rootOnly ? "*" : globPattern, { ...globOptions, onlyDirectories: true }),
+      ]).then(([patterns, files, dirs]) => ({ patterns, files, dirs, free: undefined }))
+    : { ...walkTree(root, opts.skipDirs ?? []), dirs: [] };
+  const [{ patterns, files: fileMatches, dirs: dirMatches, free }, workspace] = await Promise.all([
+    entries, listWorkspacePackages(root, opts.skipDirs),
   ]);
   // A pattern stacking `**/` segments makes the matcher backtrack for every deep path; git users never need more than a few.
   const safePatterns = patterns.filter((p) => (p.match(/\*\*/g)?.length ?? 0) <= 3);
@@ -527,7 +487,7 @@ export async function buildWorkspaceSnapshot(opts: BuildSnapshotOptions): Promis
   };
 
   for (const raw of dirMatches) {
-    const abs = resolve(String(raw));
+    const abs = resolve(root, raw);
     ensureDir(abs, normalizeRel(toDisplayPath(abs, root)));
   }
   for (const rel of fileMatches) addFile(rel);
@@ -559,46 +519,25 @@ export async function buildWorkspaceSnapshot(opts: BuildSnapshotOptions): Promis
     }
   }
 
-  if (workspace.packages.length > 0) {
-    for (const pkg of workspace.packages) {
-      const pkgAbs = resolve(root, pkg);
-      if (!byRel.has(pkg) && existsSync(pkgAbs)) {
-        ensureDir(pkgAbs, normalizeRel(pkg));
+  for (const pkg of workspace.packages) {
+    const pkgAbs = resolve(root, pkg);
+    if (!byRel.has(pkg) && existsSync(pkgAbs)) ensureDir(pkgAbs, normalizeRel(pkg));
+    if (!shallow) continue;
+    const pattern = `${literalDir(pkg)}/*`;
+    try {
+      for (const rel of await walkGlob(pattern, globOptions)) addFile(rel);
+      for (const rel of await walkGlob(pattern, { ...globOptions, onlyDirectories: true })) {
+        ensureDir(resolve(root, rel), normalizeRel(rel));
       }
-      if (rootOnly || (relevantDirs && relevantDirs.size > 0)) {
-        try {
-          const pkgFiles = await walkGlob(`${pkg}/*`, {
-            cwd: root,
-            absolute: false,
-            dot: true,
-            onlyFiles: true,
-            ignore: walkIgnore,
-            followSymbolicLinks: false,
-          });
-          for (const rel of pkgFiles) addFile(rel);
-          // Also surface empty package-root subdirs (shallow) for allow/has rules
-          const pkgDirs = await walkGlob(`${pkg}/*`, {
-            cwd: root,
-            absolute: true,
-            dot: true,
-            onlyDirectories: true,
-            ignore: walkIgnore,
-            followSymbolicLinks: false,
-          });
-          for (const raw of pkgDirs) {
-            const abs = resolve(String(raw));
-            const rel = normalizeRel(toDisplayPath(abs, root));
-            if (!ig.ignores(rel)) ensureDir(abs, rel);
-          }
-        } catch { /* ignore */ }
-      }
-    }
+    } catch { /* package disappeared during the scan */ }
   }
 
-  return snapshotFrom(root, byRel, {
+  const snapshot = snapshotFrom(root, byRel, {
     workspace, ig, notOurs: notOursOf(byRel), manifest: readPackageManifestSnapshot(root),
     ignoredTracked: [...ignoredTracked].sort(([a], [b]) => a.localeCompare(b)).map(([path, files]) => ({ path, files: files.sort() })),
   });
+  if (free) artifactFree.set(snapshot, free);
+  return snapshot;
 }
 
 /** Partition the root walk once, keeping its entry order inside each project (including nested projects). */
@@ -617,12 +556,15 @@ export function* projectSnapshots(parent: WorkspaceSnapshot, dirs: Iterable<stri
   }
   for (const [dir, entries] of projects) {
     const root = resolve(parent.root, dir);
-    yield [dir, snapshotFrom(root, entries, {
+    const snapshot = snapshotFrom(root, entries, {
       ig: { ignores: (rel) => parent.ig.ignores(dir + "/" + rel) },
       notOurs: { test: (rel) => parent.notOurs.test(dir + "/" + rel) },
       manifest: readPackageManifestSnapshot(root),
       workspace: { packages: [], tool: "root" },
-    })];
+    });
+    const free = artifactFree.get(parent);
+    if (free) artifactFree.set(snapshot, free);
+    yield [dir, snapshot];
   }
 }
 

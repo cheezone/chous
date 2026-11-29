@@ -87,9 +87,11 @@ export function appendGitIgnoreFile(
   content: string,
   prefix: string,
 ): void {
+  // Parent directory names are literal even when they contain gitignore syntax.
+  prefix = prefix.replace(/[\\*?[\]#!]/g, "\\$&");
   const lines = content.split(/\r?\n/).filter((l) => l.trim() && !l.startsWith("#"));
   for (let line of lines) {
-    let isNegation = line.startsWith("!");
+    const isNegation = line.startsWith("!");
     if (isNegation) line = line.slice(1);
 
     const hasSlash = line.slice(0, -1).includes("/");
@@ -117,13 +119,17 @@ export async function loadGitIgnorePatterns(
   root: string,
   opts?: { rootOnly?: boolean; skip?: string[] },
 ): Promise<string[]> {
-  const patterns: string[] = [];
   const files = opts?.rootOnly ? [".gitignore"] : await walkGlob("**/.gitignore", {
     cwd: root,
     dot: true,
     ignore: ["**/node_modules/**", "**/.git/**", ...(opts?.skip ?? [])],
     followSymbolicLinks: false,
   }).catch(() => []);
+  return gitIgnorePatternsFrom(root, files);
+}
+
+export function gitIgnorePatternsFrom(root: string, files: string[]): string[] {
+  const patterns: string[] = [];
   // Parent rules must precede their children's even when directory reads finish out of order.
   files.sort((a, b) => a.length - b.length);
   for (const path of files) {
