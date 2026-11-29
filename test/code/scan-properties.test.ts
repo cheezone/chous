@@ -9,7 +9,7 @@ import { nearest } from "../../src/facts/kit";
 import { mirrorSets } from "../../src/rules/validators/measures";
 import { gitignoreMatcher } from "../../src/vfs/gitignore";
 import { personalExcludes, trackedPaths } from "../../src/vfs/git-index";
-import { buildWorkspaceSnapshot, createMemorySnapshot, projectSnapshots } from "../../src/vfs/snapshot";
+import { buildWorkspaceSnapshot, createMemorySnapshot, projectSnapshots, readPackageManifestSnapshot } from "../../src/vfs/snapshot";
 import { checkWorkspaces, formatAgentSummary } from "../../src/agents/core";
 import { createColorizer } from "../../src/color";
 import { hashFile, readBytes, READ_LIMIT } from "../../src/fsutil";
@@ -17,7 +17,7 @@ import { getT } from "../../src/i18n";
 import { lintWorkspace } from "../../src/rules/lint";
 import { reportToJSON, renderReport } from "../../src/rules/report";
 import { enginesMajors } from "../../src/rules/validators/lifecycle";
-import { lintRepos, reposBelow } from "../../src/scan";
+import { lintRepos, reposBelow, scanDirectory } from "../../src/scan";
 import { resolveTaste } from "../../src/taste";
 import { EOL, eolDate, hasEnded, type Product } from "../../src/taste/eol";
 
@@ -67,6 +67,46 @@ it("matches Git for every combination of index membership and layered ignore exc
   const visible = new Set(git("ls-files", "-co", "--exclude-standard", "-z").split("\0"));
   const snap = await buildWorkspaceSnapshot({ root });
   for (const file of files) expect(snap.exists(file), file).toBe(visible.has(file));
+});
+
+it("agrees with Git when a literal borders a wildcard, a character class or an escaped bracket", () => {
+  const { root, git } = repo();
+  git("config", "core.ignoreCase", "true");
+  git("config", "core.excludesFile", join(root, "no-global-excludes"));
+  const names = ["proj.slnx", "PROJ.SLN", "keep.sln", "pkg[1]-source", "pkg1-source", "job-1a.tmp", "job-2c.tmp", "plain"];
+  const paths = ["", "nested/", "deep/nested/"].flatMap((dir) =>
+    names.flatMap((name) => [dir + name, dir + name + "/child"]));
+  const positive = ["*.sln*", String.raw`pkg\[1\]*`, "job-?[ab].tmp"];
+  for (const rules of [positive, [...positive, "!keep.sln"], ["!keep.sln", ...positive], ["nested/", ...positive, "!nested/keep.sln"]]) {
+    writeFileSync(join(root, ".gitignore"), rules.join("\n") + "\n");
+    const expected = new Set(git("check-ignore", "--no-index", "--", ...paths).split("\n").filter(Boolean));
+    const indexed = gitignoreMatcher(rules);
+    expect(paths.filter((p) => indexed.ignores(p))).toEqual(paths.filter((p) => expected.has(p)));
+    expect(expected.size).toBeGreaterThan(0);
+    expect(expected.size).toBeLessThan(paths.length);
+  }
+});
+
+it("keeps exactly the indexed files beneath ignored trees with shared parent paths", async () => {
+  const { root, git } = repo();
+  writeFileSync(join(root, ".gitignore"), "out*/\n");
+  const paths = [];
+  for (const parent of ["out", "out-old", "out/a", "out/a/b", "out/ab", "out/a/b/c"]) {
+    mkdirSync(join(root, parent), { recursive: true });
+    for (const name of ["first", "second", "extra"]) {
+      const rel = parent + "/" + name;
+      paths.push(rel);
+      writeFileSync(join(root, rel), "some content");
+    }
+  }
+  for (const version of [2, 4]) {
+    git("add", "-f", ...paths.filter((p) => !p.endsWith("/extra")));
+    git("update-index", "--index-version", String(version));
+    const tracked = new Set(git("ls-files", "-z").split("\0").filter(Boolean));
+    const snapshot = await buildWorkspaceSnapshot({ root });
+    for (const p of paths) expect(snapshot.exists(p), p).toBe(tracked.has(p));
+    expect(new Set(snapshot.ignoredTracked?.flatMap((group) => group.files))).toEqual(tracked);
+  }
 });
 
 it("counts shared and changed paths independently of file order at both mirror thresholds", () => {
@@ -180,6 +220,15 @@ it("prefixes each independent repository's findings once while keeping the outer
   }
   const repos = reposBelow(outer)!;
   expect(new Set(repos)).toEqual(new Set(paths.map((p) => join(outer, p))));
+  for (const maxDepth of [0, 1, 2]) for (const lang of ["en", "zh"]) {
+    const expected = paths.filter((p) => p.split("/").length <= maxDepth);
+    const scan = await scanDirectory({ dir: outer, maxDepth, lang });
+    expect(scan.repos.map((r) => r.root).sort()).toEqual(expected.length ? expected.sort() : ["."]);
+    for (const r of scan.repos.filter((r) => r.root !== ".")) {
+      const single = await scanDirectory({ dir: join(outer, r.root), lang });
+      expect(r.issues).toEqual(single.repos[0]!.issues);
+    }
+  }
   for (const order of [repos, [...repos].reverse()]) {
     const result = await lintRepos(outer, order);
     expect(result.issues.filter((i) => i.displayPath === ".chous")).toHaveLength(1);
@@ -284,6 +333,43 @@ it("keeps pairs separate across a bridge unless the whole mirror set shares enou
       }
     }
     expect(sets.some((s) => s.dirs.length === 3)).toBe(false);
+  }
+});
+
+it("assigns each dependency name and alias target to its first declaring section", () => {
+  const { root } = repo();
+  const fields = ["dependencies", "devDependencies", "peerDependencies", "optionalDependencies"];
+  for (let mask = 1; mask < 1 << fields.length; mask++) {
+    const active = fields.filter((_, i) => mask & (1 << i));
+    const pkg = Object.fromEntries(active.toReversed().map((section) => [section, {
+      alias: "npm:@scope/tool@1", "@scope/tool": "2", [section]: "npm:alias@3",
+    }]));
+    writeFileSync(join(root, "package.json"), JSON.stringify(pkg));
+    const manifest = readPackageManifestSnapshot(root);
+    expect([...manifest.deps]).toEqual(["alias", "@scope/tool", ...active]);
+    expect(manifest.depSections.get("alias")).toBe(active[0]);
+    expect(manifest.depSections.get("@scope/tool")).toBe(active[0]);
+    for (const section of active) expect(manifest.depSections.get(section)).toBe(section);
+  }
+});
+
+it("excludes vendored and fixture packages from major-version drift across workspace layouts", async () => {
+  for (const other of ["vendor/pkg", "testdata/pkg", "tests/fixtures/pkg", "vendor-tools/pkg", "apps/pkg"]) {
+    const { root } = repo();
+    mkdirSync(join(root, other), { recursive: true });
+    writeFileSync(join(root, "package.json"), JSON.stringify({
+      name: "root", private: true, workspaces: [other], dependencies: { shared: "^1.0.0" },
+    }));
+    writeFileSync(join(root, other, "package.json"), JSON.stringify({ name: "pkg", dependencies: { shared: "^2.0.0" } }));
+    writeFileSync(join(root, "pnpm-workspace.yaml"), `packages:\n  - '${other}'\n`);
+    const own = other.startsWith("vendor-tools/") || other.startsWith("apps/");
+    for (const markVendored of [false, true]) {
+      if (markVendored) writeFileSync(join(root, ".gitattributes"), other + "/** linguist-vendored\n");
+      const result = await lintWorkspace({ root });
+      expect(result.workspacePackages).toContain(other);
+      const drift = result.issues.filter((issue) => issue.message.key === "issue.workspace.drift");
+      expect(drift, other).toHaveLength(own && !markVendored ? 1 : 0);
+    }
   }
 });
 

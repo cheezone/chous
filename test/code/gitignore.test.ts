@@ -4,7 +4,7 @@ import { gitignoreMatcher } from "../../src/vfs/gitignore";
 
 /** A small deterministic generator, so a failure can be replayed. */
 function random(seed: number) {
-  return () => ((seed = (seed * 1103515245 + 12345) % 2 ** 31) / 2 ** 31);
+  return () => ((seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0) / 2 ** 32);
 }
 
 describe("gitignore matcher", () => {
@@ -31,6 +31,28 @@ describe("gitignore matcher", () => {
     }
     // Enough paths are ignored for the comparison to mean something.
     expect(matched).toBeGreaterThan(1000);
+  });
+
+  it("preserves rule order and parent matches when a required substring borders pattern syntax", () => {
+    for (const [pattern, names] of [
+      ["*.sln*", ["a.SLN", ".slnx", "sln", "plain"]],
+      ["build-?[ab].log", ["build-1b.log", "build-1c.log", "build-aa.log"]],
+      [String.raw`foo\[1\]*`, ["foo[1]", "FOO[1]extra", "foo1"]],
+      ["src[[:digit:]]-*", ["src1-data", "src9-", "srcx-data"]],
+      ["file.*-cache", ["file.a-cache", "file.-cache", "file.a-cached"]],
+    ] as const) {
+      for (const root of ["", "dir/", "group/dir/"]) {
+        const rule = root + pattern;
+        const paths = names.flatMap((name) => [root + name, root + name + "/child"]);
+        for (const rules of [[rule], [rule, "!" + root + names[0]], ["!" + root + names[0], rule], ["group/", "!" + rule]]) {
+          const indexed = gitignoreMatcher(rules);
+          const reference = ignore().add(rules);
+          for (const path of paths.concat(paths.toReversed())) {
+            expect(indexed.ignores(path), JSON.stringify({ rules, path })).toBe(reference.ignores(path));
+          }
+        }
+      }
+    }
   });
 
   it("stays fast with a .gitignore of 20 000 lines", () => {

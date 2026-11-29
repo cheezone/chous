@@ -57,8 +57,10 @@ function workspacesField(value: unknown): string[] | undefined {
 }
 
 function sameList(a: string[], b: string[]): boolean {
-  const norm = (l: string[]) => [...new Set(l.map((p) => p.replace(/^\.\//, "").replace(/\/$/, "")))].sort().join("\n");
-  return norm(a) === norm(b);
+  const normalize = (list: string[]) => new Set(list.map((p) => p.replace(/^\.\//, "").replace(/\/$/, "")));
+  const left = normalize(a);
+  const right = normalize(b);
+  return left.size === right.size && [...left].every((p) => right.has(p));
 }
 
 /** `^3.4.0`, `=19.2.3`, `3.x`, `v2` → the major; ranges, tags, `link:`, `catalog:`… → undefined. */

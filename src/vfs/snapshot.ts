@@ -166,27 +166,20 @@ function managerFromLockfile(root: string): PackageManagerName | undefined {
   return undefined;
 }
 
-function detectIndent(raw: string): string {
-  const match = raw.match(/\n([ \t]+)"/);
-  return match?.[1] ?? "  ";
-}
-
-function collectDepNames(
-  section: unknown,
-  into: Set<string>,
-  sections: Map<string, "dependencies" | "devDependencies" | "peerDependencies" | "optionalDependencies">,
-  key: "dependencies" | "devDependencies" | "peerDependencies" | "optionalDependencies",
-): void {
-  if (!section || typeof section !== "object") return;
-  for (const [alias, spec] of Object.entries(section as Record<string, unknown>)) {
-    if (!alias) continue;
-    // `"http": "npm:request@2"` installs request under another name: the package is request.
-    const target = typeof spec === "string" ? /^npm:((?:@[^/@]+\/)?[^@]+)/.exec(spec)?.[1] : undefined;
-    for (const name of target ? [alias, target] : [alias]) {
-      into.add(name);
-      if (!sections.has(name)) sections.set(name, key);
+function dependencySections(pkg: Record<string, unknown>): PackageManifestSnapshot["depSections"] {
+  const sections: PackageManifestSnapshot["depSections"] = new Map();
+  for (const key of ["dependencies", "devDependencies", "peerDependencies", "optionalDependencies"] as const) {
+    const section = pkg[key];
+    if (!section || typeof section !== "object") continue;
+    for (const [alias, spec] of Object.entries(section)) {
+      if (!alias) continue;
+      if (!sections.has(alias)) sections.set(alias, key);
+      // "http": "npm:request@2" also installs the package named request.
+      const target = typeof spec === "string" && /^npm:((?:@[^/@]+\/)?[^@]+)/.exec(spec)?.[1];
+      if (target && !sections.has(target)) sections.set(target, key);
     }
   }
+  return sections;
 }
 
 const MANIFEST_FIELD_KEYS = [
@@ -226,19 +219,14 @@ export function readPackageManifestSnapshot(root: string): PackageManifestSnapsh
   try {
     const raw = readText(pkgPath);
     const pkg = JSON.parse(raw) as Record<string, unknown>;
-    const deps = new Set<string>();
-    const depSections = new Map<string, "dependencies" | "devDependencies" | "peerDependencies" | "optionalDependencies">();
-    collectDepNames(pkg.dependencies, deps, depSections, "dependencies");
-    collectDepNames(pkg.devDependencies, deps, depSections, "devDependencies");
-    collectDepNames(pkg.peerDependencies, deps, depSections, "peerDependencies");
-    collectDepNames(pkg.optionalDependencies, deps, depSections, "optionalDependencies");
+    const depSections = dependencySections(pkg);
     return {
       exists: true,
       path: pkgPath,
       raw,
-      indent: detectIndent(raw),
+      indent: raw.match(/\n([ \t]+)"/)?.[1] ?? "  ",
       manager: managerFromField(pkg.packageManager) ?? managerFromLockfile(root),
-      deps,
+      deps: new Set(depSections.keys()),
       depSections,
       scripts: collectScripts(pkg.scripts),
       fields: collectManifestFields(pkg),
@@ -302,14 +290,10 @@ function buildMatchers(root: string, byRel: Map<string, VfsEntry>, byAbs: Map<st
     return abs === root || lookup(abs)?.isDir === true;
   };
 
-  const children = new Map<string, VfsEntry[]>();
-  for (const entry of byRel.values()) {
-    const slash = entry.relPath.lastIndexOf("/");
-    const parent = slash < 0 ? "." : entry.relPath.slice(0, slash);
-    const list = children.get(parent);
-    if (list) list.push(entry);
-    else children.set(parent, [entry]);
-  }
+  const children = Map.groupBy(byRel.values(), ({ relPath }) => {
+    const slash = relPath.lastIndexOf("/");
+    return slash < 0 ? "." : relPath.slice(0, slash);
+  });
   const sorted = new Set<string>();
   const listDir = (path: string): VfsEntry[] => {
     const key = normalizeRel(toDisplayPath(toAbs(root, path), root));
@@ -325,16 +309,10 @@ function buildMatchers(root: string, byRel: Map<string, VfsEntry>, byAbs: Map<st
   // Prefix globs can skip unrelated top-level branches. Ordinary lint runs never need this index.
   let branches: Map<string, VfsEntry[]> | undefined;
   function branch(name: string) {
-    if (!branches) {
-      branches = new Map();
-      for (const entry of byRel.values()) {
-        const slash = entry.relPath.indexOf("/");
-        const key = slash < 0 ? entry.relPath : entry.relPath.slice(0, slash);
-        const list = branches.get(key);
-        if (list) list.push(entry);
-        else branches.set(key, [entry]);
-      }
-    }
+    branches ??= Map.groupBy(byRel.values(), ({ relPath }) => {
+      const slash = relPath.indexOf("/");
+      return slash < 0 ? relPath : relPath.slice(0, slash);
+    });
     return branches.get(name) ?? [];
   }
 
@@ -440,7 +418,11 @@ export async function buildWorkspaceSnapshot(opts: BuildSnapshotOptions): Promis
   const tracked = index?.files;
   const trackedDirs = new Set<string>();
   for (const rel of tracked ?? []) {
-    for (let i = rel.indexOf("/"); i > 0; i = rel.indexOf("/", i + 1)) trackedDirs.add(rel.slice(0, i));
+    for (let end = rel.lastIndexOf("/"); end > 0; end = rel.lastIndexOf("/", end - 1)) {
+      const dir = rel.slice(0, end);
+      if (trackedDirs.has(dir)) break; // Its ancestors were inserted with it.
+      trackedDirs.add(dir);
+    }
   }
   // This machine's own excludes (.git/info/exclude, core.excludesFile) hide untracked files, as in `git status`;
   // they never make a committed file "ignored": that is the repository's .gitignore alone.

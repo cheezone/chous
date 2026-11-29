@@ -6,25 +6,31 @@ const WILD = "*?";
 /**
  * The words a path must contain, whole, for this pattern to match it or one of
  * its parents: `ignored-12/**\/*.tmp` needs `ignored` and `12` and `tmp`. A
- * word touching a wildcard (`*foo`) may be part of a longer one, and a
- * character class or an escape can stand for anything; those give none.
+ * word touching a wildcard (`*foo`) may be part of a longer one, so we
+ * only index whole words with known boundaries before the first class or escape.
  */
-function wordsOf(pattern: string): string[] {
-  const p = (pattern.startsWith("!") ? pattern.slice(1) : pattern).toLowerCase();
-  if (/[[\]\\]/.test(p)) return [];
+function indexTerms(pattern: string) {
+  const raw = pattern.split(/[[\]\\]/, 1)[0]!;
+  const prefix = raw.toLowerCase();
+  // At a class or an escape, the next character is unknown, like a wildcard.
+  const text = raw.length === pattern.length ? prefix : prefix + "*";
   const words: string[] = [];
-  for (const m of p.matchAll(RUN)) {
-    const before = p[m.index - 1];
-    const after = p[m.index + m[0].length];
+  for (const m of text.matchAll(RUN)) {
+    const before = text[m.index - 1];
+    const after = text[m.index + m[0].length];
     if ((before && WILD.includes(before)) || (after && WILD.includes(after))) continue;
     words.push(m[0]);
   }
-  return words;
+  // Even a wildcard-adjacent fragment is required as a substring: *.sln* needs ".sln".
+  let literal = "";
+  for (const term of prefix.match(/[a-z0-9._-]+/g) ?? []) {
+    if (term.length > literal.length) literal = term;
+  }
+  return { words, literal };
 }
 
 /**
- * `ignore().add(patterns)`, answering in time that does not grow with the
- * number of patterns. The library tests every path against every pattern: a
+ * A candidate index for `ignore().add(patterns)`. A naive loop over a
  * .gitignore of 20 000 lines over 20 000 files is 400 million tests. Here each
  * pattern is filed under its rarest word, and a path is tested only against
  * the patterns filed under its own words (and those with none), in their
@@ -32,13 +38,14 @@ function wordsOf(pattern: string): string[] {
  */
 export function gitignoreMatcher(patterns: string[]): { ignores(rel: string): boolean } {
   const lines = patterns.filter((p) => p.trim() && !p.startsWith("#"));
-  const words = lines.map(wordsOf);
+  if (!lines.length) return { ignores: () => false };
+  const terms = lines.map(indexTerms);
   const frequency = new Map<string, number>();
-  for (const ws of words) for (const w of new Set(ws)) frequency.set(w, (frequency.get(w) ?? 0) + 1);
+  for (const { words } of terms) for (const w of new Set(words)) frequency.set(w, (frequency.get(w) ?? 0) + 1);
 
   const always: number[] = [];
   const byWord = new Map<string, number[]>();
-  words.forEach((ws, i) => {
+  terms.forEach(({ words: ws }, i) => {
     if (ws.length === 0) return always.push(i);
     const rarest = ws.reduce((a, b) => (frequency.get(b)! < frequency.get(a)! ? b : a));
     const list = byWord.get(rarest);
@@ -54,8 +61,16 @@ export function gitignoreMatcher(patterns: string[]): { ignores(rel: string): bo
     ignores(rel: string) {
       const known = answers.get(rel);
       if (known !== undefined) return known;
-      const candidates = new Set(always);
-      for (const [w] of rel.toLowerCase().matchAll(RUN)) for (const i of byWord.get(w) ?? []) candidates.add(i);
+      const folded = rel.toLowerCase();
+      const candidates = new Set<number>();
+      for (const i of always) if (folded.includes(terms[i]!.literal)) candidates.add(i);
+      for (const w of folded.match(RUN) ?? []) {
+        for (const i of byWord.get(w) ?? []) if (folded.includes(terms[i]!.literal)) candidates.add(i);
+      }
+      if (!candidates.size) {
+        answers.set(rel, false);
+        return false;
+      }
       const chosen = [...candidates].sort((a, b) => a - b);
       const key = chosen.join(",");
       let matcher = matchers.get(key);
@@ -68,7 +83,7 @@ export function gitignoreMatcher(patterns: string[]): { ignores(rel: string): bo
         matcher = ignore().add(rules);
         matchers.set(key, matcher);
       }
-      const answer = chosen.length > 0 && matcher.ignores(rel);
+      const answer = matcher.ignores(rel);
       answers.set(rel, answer);
       return answer;
     },

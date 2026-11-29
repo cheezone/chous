@@ -95,3 +95,31 @@
 (assert (= (str.++ dir "/" rel) (str.++ dir "/" otherRel)))
 (check-sat)
 (pop)
+
+; In the leaf-to-root walk, S contains every strict directory ancestor of
+; each recorded directory. At a recorded node, adding the remaining ancestors
+; leaves membership unchanged for an arbitrary candidate directory.
+(declare-fun recorded (String) Bool)
+(define-fun ancestor ((a String) (d String)) Bool (str.prefixof (str.++ a "/") d))
+(push)
+(assert (forall ((a String) (d String))
+  (=> (and (recorded d) (ancestor a d)) (recorded a))))
+(assert (recorded dir))
+(assert (distinct (recorded rel) (or (recorded rel) (ancestor rel dir))))
+(check-sat)
+(pop)
+
+; Preservation of the premise above. The empty set is ancestor-closed.
+; After inserting all the directories on one file's path, take an arbitrary
+; directory and one of its ancestors. Old membership uses the old closure;
+; new membership uses the transitivity of directory prefixes.
+(declare-const fileName String)
+(define-fun afterInsert ((name String)) Bool
+  (or (recorded name) (ancestor name fileName)))
+(push)
+(assert (ancestor rel dir))
+(assert (=> (recorded dir) (recorded rel)))
+(assert (afterInsert dir))
+(assert (not (afterInsert rel)))
+(check-sat)
+(pop)
