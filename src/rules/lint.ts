@@ -1,16 +1,18 @@
-import { relative, resolve, sep } from "node:path";
+import { relative, sep } from "node:path";
 import type { Issue, LintResult, Rule } from "../types";
-import { buildWorkspaceSnapshot, subSnapshot, type WorkspaceSnapshot } from "../vfs/snapshot";
+import { buildWorkspaceSnapshot, projectSnapshots, type WorkspaceSnapshot } from "../vfs/snapshot";
 import { resolveTaste } from "../taste";
 import { IN_TESTS, LOCKFILES } from "../taste/js";
-import { findValidator, type RuleValidatorContext } from "./validators";
+import type { ProjectLock } from "../vfs/lockfile";
+import { validate } from "./validators";
+import type { RuleValidatorContext } from "./validators/types";
 
 /** Validate one root (the repo, or one workspace package) against its rules. */
-async function checkRoot(root: string, rules: Rule[], snapshot: WorkspaceSnapshot, today?: string): Promise<Issue[]> {
-  const context: RuleValidatorContext = { root, snapshot, rawIssues: [], today };
+function checkRoot(root: string, rules: Rule[], snapshot: WorkspaceSnapshot, lockfiles: Map<string, ProjectLock>, today?: string): Issue[] {
+  const context: RuleValidatorContext = { root, snapshot, rawIssues: [], lockfiles, today };
   for (const rule of rules) {
     try {
-      await findValidator(rule)?.validate(rule, context);
+      validate(rule, context);
     } catch (error) {
       // One check failing on a strange file must not take the others down; say so, and go on.
       process.stderr.write(`chous: the ${rule.kind} check stopped on ${root}: ${error instanceof Error ? error.message : String(error)}\n`);
@@ -50,21 +52,10 @@ export async function lintWorkspace(opts: {
   // A pnpm-workspace.yaml may only hold settings; packages make it a monorepo.
   const monorepo = snapshot.workspace.packages.length > 0;
   const taste = resolveTaste(root, { monorepo });
-  const issues = await checkRoot(root, taste.rules, snapshot, today);
+  const lockfiles = new Map<string, ProjectLock>();
+  const issues = checkRoot(root, taste.rules, snapshot, lockfiles, today);
 
   const seen = new Set(issues.map(issueKey));
-  // A fixture package is a test input, not the project's own code.
-  for (const pkg of snapshot.workspace.packages.filter((p) => !snapshot.notOurs.test(`${p}/`))) {
-    const pkgRoot = resolve(root, pkg);
-    const pkgTaste = resolveTaste(pkgRoot, { workspacePackage: true });
-    for (const issue of await checkRoot(pkgRoot, pkgTaste.rules, subSnapshot(snapshot, pkg), today)) {
-      // The same finding reached from the root and from a package is reported once.
-      if (seen.has(issueKey(issue))) continue;
-      seen.add(issueKey(issue));
-      issues.push(fromProject(pkg, issue));
-    }
-  }
-
   // Projects of their own inside the repository, outside the workspace: a package.json with its own lockfile.
   const packages = snapshot.workspace.packages;
   const nested = [...snapshot.byRel.values()]
@@ -72,10 +63,11 @@ export async function lintWorkspace(opts: {
     .map((e) => e.relPath.slice(0, e.relPath.lastIndexOf("/")))
     .filter((dir) => LOCKFILES.some((lock) => snapshot.byRel.has(`${dir}/${lock}`)))
     .filter((dir) => !packages.some((p) => dir === p || dir.startsWith(`${p}/`)));
-  for (const dir of nested) {
-    const projectRoot = resolve(root, dir);
-    const projectTaste = resolveTaste(projectRoot, { nestedProject: true });
-    for (const issue of await checkRoot(projectRoot, projectTaste.rules, subSnapshot(snapshot, dir), today)) {
+  const workspaceDirs = new Set(packages.filter((p) => !snapshot.notOurs.test(p + "/")));
+  for (const [dir, project] of projectSnapshots(snapshot, [...workspaceDirs, ...nested])) {
+    const options = workspaceDirs.has(dir) ? { workspacePackage: true } : { nestedProject: true };
+    const projectTaste = resolveTaste(project.root, options);
+    for (const issue of checkRoot(project.root, projectTaste.rules, project, lockfiles, today)) {
       if (seen.has(issueKey(issue))) continue;
       seen.add(issueKey(issue));
       issues.push(fromProject(dir, issue));

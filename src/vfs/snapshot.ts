@@ -1,9 +1,9 @@
 import { existsSync, realpathSync, statSync } from "node:fs";
-import { basename, dirname, join, resolve, sep } from "node:path";
+import { basename, join, resolve, sep } from "node:path";
 import ignore from "ignore";
 import picomatch from "picomatch";
 import { getPackages } from "@manypkg/get-packages";
-import { DEFAULT_IGNORE_DIRS, loadGitIgnorePatterns, readText, toDisplayPath, walkGlob } from "../fsutil";
+import { loadGitIgnorePatterns, readText, toDisplayPath, walkGlob } from "../fsutil";
 import { personalExcludes, tracked as gitTracked } from "./git-index";
 import { gitignoreMatcher } from "./gitignore";
 import { declaredNotOurs } from "./gitattributes";
@@ -419,11 +419,7 @@ export async function buildWorkspaceSnapshot(opts: BuildSnapshotOptions): Promis
   // pay micromatch×N during the walk and was a major remaining regression.
   // Every walk below passes `followSymbolicLinks: false`: a symlink is committed as a link, so chous
   // never walks into what it points to (`/`, `~`, `../secret`).
-  const walkIgnore = [
-    ...HARD_IGNORE,
-    ...skip,
-    ...Array.from(DEFAULT_IGNORE_DIRS).map((d) => `**/${d}/**`),
-  ];
+  const walkIgnore = [...HARD_IGNORE, ...skip];
 
   let globPattern: string | string[];
   if (relevantDirs && relevantDirs.size > 0) {
@@ -450,7 +446,7 @@ export async function buildWorkspaceSnapshot(opts: BuildSnapshotOptions): Promis
     loadGitIgnorePatterns(root, { rootOnly: Boolean(rootOnly) && !relevantDirs?.size, skip }),
     walkGlob(globPattern, {
       cwd: root,
-      absolute: true,
+      absolute: false,
       dot: true,
       onlyFiles: true,
       ignore: walkIgnore,
@@ -470,7 +466,8 @@ export async function buildWorkspaceSnapshot(opts: BuildSnapshotOptions): Promis
     listWorkspacePackages(root, opts.skipDirs),
   ]);
   // A pattern stacking `**/` segments makes the matcher backtrack for every deep path; git users never need more than a few.
-  const gitignore = gitignoreMatcher(patterns.filter((p) => (p.match(/\*\*/g)?.length ?? 0) <= 3));
+  const safePatterns = patterns.filter((p) => (p.match(/\*\*/g)?.length ?? 0) <= 3);
+  const gitignore = gitignoreMatcher(safePatterns);
   // What git tracks is committed, whatever .gitignore says: a force-added file counts.
   const index = shallow || rootOnly ? undefined : gitTracked(root);
   const tracked = index?.files;
@@ -482,7 +479,7 @@ export async function buildWorkspaceSnapshot(opts: BuildSnapshotOptions): Promis
   // they never make a committed file "ignored": that is the repository's .gitignore alone.
   // One list in git's order, so a `!` in .gitignore takes back what info/exclude hides.
   const personal = personalExcludes(root);
-  const untracked = personal.length ? gitignoreMatcher([...personal, ...patterns.filter((p) => (p.match(/\*\*/g)?.length ?? 0) <= 3)]) : gitignore;
+  const untracked = personal.length ? gitignoreMatcher([...personal, ...safePatterns]) : gitignore;
   const ig = { ignores: (rel: string) => !(tracked?.has(rel) || trackedDirs.has(rel)) && untracked.ignores(rel) };
   const ignoredTracked = new Map<string, string[]>();
   for (const rel of tracked ?? []) {
@@ -496,13 +493,17 @@ export async function buildWorkspaceSnapshot(opts: BuildSnapshotOptions): Promis
         break;
       }
     }
-    ignoredTracked.set(at, [...(ignoredTracked.get(at) ?? []), rel]);
+    const group = ignoredTracked.get(at);
+    if (group) group.push(rel);
+    else ignoredTracked.set(at, [rel]);
   }
   const byDir = new Map<string, string[]>();
   for (const at of ignoredTracked.keys()) {
     if (at.endsWith("/") || !at.includes("/")) continue;
     const dir = `${at.slice(0, at.lastIndexOf("/"))}/`;
-    byDir.set(dir, [...(byDir.get(dir) ?? []), at]);
+    const group = byDir.get(dir);
+    if (group) group.push(at);
+    else byDir.set(dir, [at]);
   }
   for (const [dir, files] of byDir) {
     if (files.length < 2 || ignoredTracked.has(dir)) continue;
@@ -511,56 +512,17 @@ export async function buildWorkspaceSnapshot(opts: BuildSnapshotOptions): Promis
   }
 
   const byRel = new Map<string, VfsEntry>();
-  const byAbs = new Map<string, VfsEntry>();
-  const visibleAbs = new Set<string>();
-  let fileCount = 0;
-
   const ensureDir = (absPath: string, relPath: string) => {
-    const existing = byAbs.get(absPath);
-    if (existing) {
-      existing.isDir = true;
-      return;
-    }
-    if (relPath !== "." && ig.ignores(relPath)) return;
-    const entry: VfsEntry = {
-      absPath,
-      relPath,
-      isDir: true,
-      size: 0,
-      name: basename(absPath),
-    };
-    byRel.set(relPath, entry);
-    byAbs.set(absPath, entry);
-    visibleAbs.add(absPath);
+    if (!ig.ignores(relPath)) byRel.set(relPath, { absPath, relPath, isDir: true, size: 0, name: basename(absPath) });
   };
-
-  const addFile = (absPath: string) => {
-    const relPath = normalizeRel(toDisplayPath(absPath, root));
-    if (relPath !== "." && ig.ignores(relPath)) return;
-    if (byAbs.has(absPath)) return;
-
-    const entry: VfsEntry = {
-      absPath,
-      relPath,
-      isDir: false,
-      size: 0,
-      name: basename(absPath),
-    };
-    byRel.set(relPath, entry);
-    byAbs.set(absPath, entry);
-    visibleAbs.add(absPath);
-    fileCount++;
-
-    let parent = dirname(absPath);
-    while (parent.startsWith(root) && parent !== root) {
-      const parentRel = normalizeRel(toDisplayPath(parent, root));
-      if (parentRel !== "." && ig.ignores(parentRel)) break;
-      if (byRel.has(parentRel)) {
-        ensureDir(parent, parentRel);
-        break;
-      }
-      ensureDir(parent, parentRel);
-      parent = dirname(parent);
+  const addFile = (relPath: string) => {
+    if (byRel.has(relPath) || ig.ignores(relPath)) return;
+    const absPath = resolve(root, relPath);
+    byRel.set(relPath, { absPath, relPath, isDir: false, size: 0, name: basename(absPath) });
+    for (let i = relPath.lastIndexOf("/"); i > 0; i = relPath.lastIndexOf("/", i - 1)) {
+      const parent = relPath.slice(0, i);
+      if (byRel.has(parent) || ig.ignores(parent)) break;
+      ensureDir(resolve(root, parent), parent);
     }
   };
 
@@ -568,12 +530,12 @@ export async function buildWorkspaceSnapshot(opts: BuildSnapshotOptions): Promis
     const abs = resolve(String(raw));
     ensureDir(abs, normalizeRel(toDisplayPath(abs, root)));
   }
-  for (const raw of fileMatches) addFile(resolve(String(raw)));
+  for (const rel of fileMatches) addFile(rel);
   // Tracked files the walk skipped: under node_modules/, dist/ or build/ (never walked, for speed).
   for (const rel of tracked ?? []) {
     if (byRel.has(rel)) continue;
     const abs = resolve(root, rel);
-    if (existsSync(abs)) addFile(abs);
+    if (existsSync(abs)) addFile(rel);
   }
   // Tracked symlinks pointing inside the repository: tools read through them (CLAUDE.md -> AGENTS.md,
   // .cursor/rules -> ../agents/rules), so chous does too. Anything else (/, ~, a device) is never followed.
@@ -589,10 +551,10 @@ export async function buildWorkspaceSnapshot(opts: BuildSnapshotOptions): Promis
       }
       if (!real.startsWith(realRoot + sep)) continue;
       const stat = statSync(real);
-      if (stat.isFile()) addFile(abs);
+      if (stat.isFile()) addFile(rel);
       else if (stat.isDirectory()) {
         const inside = await walkGlob("**/*", { cwd: real, dot: true, onlyFiles: true, ignore: walkIgnore, followSymbolicLinks: false });
-        for (const file of inside) addFile(join(abs, file));
+        for (const file of inside) addFile(`${rel}/${file}`);
       }
     }
   }
@@ -600,20 +562,20 @@ export async function buildWorkspaceSnapshot(opts: BuildSnapshotOptions): Promis
   if (workspace.packages.length > 0) {
     for (const pkg of workspace.packages) {
       const pkgAbs = resolve(root, pkg);
-      if (!byAbs.has(pkgAbs) && existsSync(pkgAbs)) {
+      if (!byRel.has(pkg) && existsSync(pkgAbs)) {
         ensureDir(pkgAbs, normalizeRel(pkg));
       }
       if (rootOnly || (relevantDirs && relevantDirs.size > 0)) {
         try {
           const pkgFiles = await walkGlob(`${pkg}/*`, {
             cwd: root,
-            absolute: true,
+            absolute: false,
             dot: true,
             onlyFiles: true,
             ignore: walkIgnore,
             followSymbolicLinks: false,
           });
-          for (const raw of pkgFiles) addFile(resolve(String(raw)));
+          for (const rel of pkgFiles) addFile(rel);
           // Also surface empty package-root subdirs (shallow) for allow/has rules
           const pkgDirs = await walkGlob(`${pkg}/*`, {
             cwd: root,
@@ -633,56 +595,35 @@ export async function buildWorkspaceSnapshot(opts: BuildSnapshotOptions): Promis
     }
   }
 
-  const manifest = readPackageManifestSnapshot(root);
-  const api = buildMatchers(root, byRel, byAbs);
-
-  return {
-    root,
-    visibleAbs,
-    byRel,
-    byAbs,
-    fileCount,
-    ig,
-    notOurs: notOursOf(byRel),
+  return snapshotFrom(root, byRel, {
+    workspace, ig, notOurs: notOursOf(byRel), manifest: readPackageManifestSnapshot(root),
     ignoredTracked: [...ignoredTracked].sort(([a], [b]) => a.localeCompare(b)).map(([path, files]) => ({ path, files: files.sort() })),
-    manifest,
-    workspace,
-    ...api,
-  };
+  });
 }
 
-/**
- * View of one workspace package inside an already-built root snapshot.
- * No rescan, and the root's .gitignore keeps applying.
- */
-export function subSnapshot(parent: WorkspaceSnapshot, pkgRel: string): WorkspaceSnapshot {
-  const prefix = `${normalizeRel(pkgRel)}/`;
-  const root = resolve(parent.root, pkgRel);
-  const byRel = new Map<string, VfsEntry>();
-  const byAbs = new Map<string, VfsEntry>();
-  const visibleAbs = new Set<string>();
-  let fileCount = 0;
+/** Partition the root walk once, keeping its entry order inside each project (including nested projects). */
+export function* projectSnapshots(parent: WorkspaceSnapshot, dirs: Iterable<string>): Generator<[string, WorkspaceSnapshot]> {
+  const projects = new Map<string, Map<string, VfsEntry>>();
+  for (const dir of dirs) projects.set(dir, new Map());
+  if (!projects.size) return;
   for (const entry of parent.byRel.values()) {
-    if (!entry.relPath.startsWith(prefix)) continue;
-    const child = { ...entry, relPath: entry.relPath.slice(prefix.length) };
-    byRel.set(child.relPath, child);
-    byAbs.set(child.absPath, child);
-    visibleAbs.add(child.absPath);
-    if (!child.isDir) fileCount++;
+    const path = entry.relPath;
+    for (let i = path.indexOf("/"); i >= 0; i = path.indexOf("/", i + 1)) {
+      const entries = projects.get(path.slice(0, i));
+      if (!entries) continue;
+      const relPath = path.slice(i + 1);
+      entries.set(relPath, { ...entry, relPath });
+    }
   }
-  const ig = { ignores: (rel: string) => parent.ig.ignores(prefix + rel) };
-  return {
-    root,
-    visibleAbs,
-    byRel,
-    byAbs,
-    fileCount,
-    ig,
-    notOurs: { test: (rel: string) => parent.notOurs.test(prefix + rel) },
-    manifest: readPackageManifestSnapshot(root),
-    workspace: { packages: [], tool: "root" },
-    ...buildMatchers(root, byRel, byAbs),
-  };
+  for (const [dir, entries] of projects) {
+    const root = resolve(parent.root, dir);
+    yield [dir, snapshotFrom(root, entries, {
+      ig: { ignores: (rel) => parent.ig.ignores(dir + "/" + rel) },
+      notOurs: { test: (rel) => parent.notOurs.test(dir + "/" + rel) },
+      manifest: readPackageManifestSnapshot(root),
+      workspace: { packages: [], tool: "root" },
+    })];
+  }
 }
 
 /**
@@ -695,10 +636,6 @@ export function createMemorySnapshot(
   opts?: { manifest?: Partial<PackageManifestSnapshot>; workspace?: WorkspaceInfo },
 ): WorkspaceSnapshot {
   const byRel = new Map<string, VfsEntry>();
-  const byAbs = new Map<string, VfsEntry>();
-  const visibleAbs = new Set<string>();
-  let fileCount = 0;
-
   function walk(prefix: string, node: Record<string, unknown>) {
     for (const [name, value] of Object.entries(node)) {
       const rel = prefix ? `${prefix}/${name}` : name;
@@ -706,8 +643,6 @@ export function createMemorySnapshot(
       if (value === "dir" || (typeof value === "object" && value !== null && value !== undefined)) {
         const entry: VfsEntry = { absPath: abs, relPath: rel, isDir: true, size: 0, name };
         byRel.set(rel, entry);
-        byAbs.set(abs, entry);
-        visibleAbs.add(abs);
         if (typeof value === "object" && value !== null) {
           walk(rel, value as Record<string, unknown>);
         }
@@ -715,9 +650,6 @@ export function createMemorySnapshot(
         const content = typeof value === "string" && value !== "file" ? value : "";
         const entry: VfsEntry = { absPath: abs, relPath: rel, isDir: false, size: content.length, name };
         byRel.set(rel, entry);
-        byAbs.set(abs, entry);
-        visibleAbs.add(abs);
-        fileCount++;
       }
     }
   }
@@ -725,7 +657,6 @@ export function createMemorySnapshot(
   walk("", tree as Record<string, unknown>);
 
   const ig = ignore();
-  const api = buildMatchers(root, byRel, byAbs);
   const baseManifest = readPackageManifestSnapshot(root);
   const manifest: PackageManifestSnapshot = {
     ...baseManifest,
@@ -735,16 +666,20 @@ export function createMemorySnapshot(
     path: opts?.manifest?.path ?? resolve(root, "package.json"),
   };
 
-  return {
-    root,
-    visibleAbs,
-    byRel,
-    byAbs,
-    fileCount,
-    ig,
-    notOurs: notOursOf(byRel),
-    manifest,
-    workspace: opts?.workspace ?? { packages: [], tool: "root" },
-    ...api,
-  };
+  return snapshotFrom(root, byRel, {
+    ig, notOurs: notOursOf(byRel), manifest, workspace: opts?.workspace ?? { packages: [], tool: "root" },
+  });
+}
+
+function snapshotFrom(
+  root: string, byRel: Map<string, VfsEntry>,
+  project: Pick<WorkspaceSnapshot, "ig" | "notOurs" | "manifest" | "workspace" | "ignoredTracked">,
+): WorkspaceSnapshot {
+  const byAbs = new Map<string, VfsEntry>();
+  let fileCount = 0;
+  for (const entry of byRel.values()) {
+    byAbs.set(entry.absPath, entry);
+    if (!entry.isDir) fileCount++;
+  }
+  return { root, byRel, byAbs, visibleAbs: new Set(byAbs.keys()), fileCount, ...project, ...buildMatchers(root, byRel, byAbs) };
 }

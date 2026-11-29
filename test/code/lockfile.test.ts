@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { tmpdir } from "node:os";
-import { npmLocked, pnpmLocked } from "../../src/vfs/lockfile";
+import { parseNpmLock, parsePnpmLock } from "../../src/vfs/lockfile";
 import { lintWorkspace } from "../../src/rules/lint";
 
 const PNPM = `---
@@ -68,18 +68,18 @@ packages:
 
 describe("lockfiles", () => {
   it("reads pnpm's resolved versions and deprecations, per project, through peers, aliases and documents", () => {
-    expect(Object.fromEntries(pnpmLocked(PNPM, ".")!)).toEqual({
+    expect(Object.fromEntries(parsePnpmLock(PNPM)(".")!)).toEqual({
       "vue-i18n": { version: "9.14.5", deprecated: "v9 and v10 no longer supported. please migrate to v11." },
       "@scope/fine": { version: "1.2.0" },
       strip: { version: "4.2.3", deprecated: "It's old" },
     });
-    expect(pnpmLocked(PNPM, "packages/shared")!.get("evalite")?.deprecated).toBe("No longer maintained. Recommended replacement: Langfuse.");
-    expect(pnpmLocked(PNPM, "elsewhere")).toBeUndefined();
+    expect(parsePnpmLock(PNPM)("packages/shared")!.get("evalite")?.deprecated).toBe("No longer maintained. Recommended replacement: Langfuse.");
+    expect(parsePnpmLock(PNPM)("elsewhere")).toBeUndefined();
   });
 
   it("reads pnpm lockfile 6 keys", () => {
     const v6 = "lockfileVersion: '6.0'\n\nimporters:\n\n  .:\n    dependencies:\n      left-pad:\n        specifier: ^1.3.0\n        version: 1.3.0\n\npackages:\n\n  /left-pad@1.3.0:\n    resolution: {integrity: sha512-x}\n    deprecated: use String.prototype.padStart()\n";
-    expect(pnpmLocked(v6, ".")!.get("left-pad")).toEqual({ version: "1.3.0", deprecated: "use String.prototype.padStart()" });
+    expect(parsePnpmLock(v6)(".")!.get("left-pad")).toEqual({ version: "1.3.0", deprecated: "use String.prototype.padStart()" });
   });
 
   it("reads npm's lockfile, installed beside the project or hoisted", () => {
@@ -93,10 +93,10 @@ describe("lockfiles", () => {
         "apps/web/node_modules/glob": { version: "10.5.0" },
       },
     });
-    expect(Object.fromEntries(npmLocked(lock, ".")!)).toEqual({ glob: { version: "7.2.3", deprecated: "Old versions of glob are not supported" }, ok: { version: "1.0.0" } });
-    expect(npmLocked(lock, "apps/web")!.get("glob")).toEqual({ version: "10.5.0" });
-    expect(npmLocked(lock, "apps/api")).toBeUndefined();
-    expect(npmLocked("null", ".")).toBeUndefined();
+    expect(Object.fromEntries(parseNpmLock(lock)(".")!)).toEqual({ glob: { version: "7.2.3", deprecated: "Old versions of glob are not supported" }, ok: { version: "1.0.0" } });
+    expect(parseNpmLock(lock)("apps/web")!.get("glob")).toEqual({ version: "10.5.0" });
+    expect(parseNpmLock(lock)("apps/api")).toBeUndefined();
+    expect(parseNpmLock("null")(".")).toBeUndefined();
   });
 
   it("smells a direct dependency its authors deprecated, in their words, and leaves what chous already knows", async () => {
@@ -132,5 +132,33 @@ describe("lockfiles", () => {
     const [issue] = (await lintWorkspace({ root })).issues.filter((i) => i.ruleKind === "deprecated");
     expect(String(issue!.message.params?.message)).toHaveLength(300);
     expect(issue!.details).toEqual({ message: words });
+  });
+});
+
+describe("workspace lock lookup", () => {
+  it("isolates each importer's direct dependencies for both formats in any query order", () => {
+    const dirs = [".", "apps/a", "apps/a-extra", "packages/包"];
+    const packages: Record<string, object> = {};
+    const importers: string[] = [];
+    const versions: string[] = [];
+    for (const [i, dir] of dirs.entries()) {
+      const base = dir === "." ? "" : dir + "/";
+      const version = i + ".0.0";
+      const deprecated = "retired " + i;
+      packages[dir === "." ? "" : dir] = { dependencies: { widget: version } };
+      packages[base + "node_modules/widget"] = { version, deprecated };
+      importers.push(`  ${dir}:\n    dependencies:\n      widget:\n        version: ${version}`);
+      versions.push(`  widget@${version}:\n    deprecated: ${deprecated}`);
+    }
+    for (const lookup of [
+      parseNpmLock(JSON.stringify({ packages })),
+      parsePnpmLock(["importers:", ...importers, "packages:", ...versions].join("\n")),
+    ]) {
+      for (const dir of [...dirs, ...dirs.toReversed()]) {
+        const i = dirs.indexOf(dir);
+        expect([...lookup(dir)!]).toEqual([["widget", { version: i + ".0.0", deprecated: "retired " + i }]]);
+      }
+      expect(lookup("unlisted")).toBeUndefined();
+    }
   });
 });

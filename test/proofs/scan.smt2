@@ -1,0 +1,62 @@
+; Run: z3 test/proofs/scan.smt2
+; Each query negates the stated invariant. Each expected result is unsat.
+(set-logic ALL)
+
+; Index v4 removes a byte suffix, then appends the replacement bytes.
+; Strings here model sequences of bytes (the law also holds for a larger alphabet).
+(declare-const prefix String)
+(declare-const oldTail String)
+(declare-const newTail String)
+(define-fun oldName () String (str.++ prefix oldTail))
+(push)
+(assert (distinct (str.++ (str.substr oldName 0 (- (str.len oldName) (str.len oldTail))) newTail)
+                  (str.++ prefix newTail)))
+(check-sat)
+(pop)
+
+; A project's map selects only a strict descendant and drops exactly one directory prefix.
+; The separator is a boundary, so repeated directory names and siblings need no special case.
+(declare-const dir String)
+(declare-const rel String)
+(define-fun path () String (str.++ dir "/" rel))
+(push)
+(assert (distinct (str.substr path (+ (str.len dir) 1) (str.len path)) rel))
+(check-sat)
+(pop)
+
+; Applying two inclusive upper bounds to a candidate major is intersection.
+(declare-const x Int)
+(declare-const h1 Int)
+(declare-const h2 Int)
+(define-fun min2 ((a Int) (b Int)) Int (ite (< a b) a b))
+(push)
+(assert (distinct (<= x (min2 h1 h2)) (and (<= x h1) (<= x h2))))
+(check-sat)
+(pop)
+(push)
+(assert (distinct (min2 h1 h2) (min2 h2 h1)))
+(check-sat)
+(pop)
+
+; Mirror thresholds are inclusive and use integer arithmetic.
+(declare-const same Int)
+(declare-const changed Int)
+(assert (>= same 0))
+(assert (>= changed 0))
+(push)
+(assert (distinct (>= (* 2 same) (+ same changed)) (>= same changed)))
+(check-sat)
+(pop)
+
+; Snapshot count, induction step. An empty map starts at zero; each distinct
+; entry either contributes one file or one directory to the already-built map.
+(declare-const files Int)
+(declare-const directories Int)
+(declare-const processed Int)
+(declare-const isDir Bool)
+(push)
+(assert (= processed (+ files directories)))
+(assert (distinct (+ processed 1)
+                  (+ (+ files (ite isDir 0 1)) (+ directories (ite isDir 1 0)))))
+(check-sat)
+(pop)

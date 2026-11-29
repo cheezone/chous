@@ -51,7 +51,7 @@ export function tracked(root: string): { files: Set<string>; links: Set<string> 
   const paths = new Set<string>();
   const links = new Set<string>();
   let offset = 12;
-  let previous = "";
+  let previous: Buffer = Buffer.alloc(0);
   for (let i = 0; i < count; i++) {
     const start = offset;
     if (offset + fixed + 2 > buf.length) return undefined;
@@ -66,11 +66,14 @@ export function tracked(root: string): { files: Set<string>; links: Set<string> 
       let strip = byte & 0x7f;
       while (byte & 0x80) {
         byte = buf[offset++]!;
-        strip = ((strip + 1) << 7) | (byte & 0x7f);
+        strip = (strip + 1) * 128 + (byte & 0x7f);
+        if (strip > previous.length) return undefined;
       }
       const end = buf.indexOf(0, offset);
-      if (end < 0) return undefined;
-      path = previous.slice(0, previous.length - strip) + buf.toString("utf8", offset, end);
+      if (end < 0 || strip > previous.length) return undefined;
+      // Git can share part of a UTF-8 character between adjacent names.
+      previous = Buffer.concat([previous.subarray(0, previous.length - strip), buf.subarray(offset, end)]);
+      path = previous.toString("utf8");
       offset = end + 1;
     } else {
       const end = buf.indexOf(0, offset);
@@ -79,7 +82,6 @@ export function tracked(root: string): { files: Set<string>; links: Set<string> 
       // Entries are padded with NULs to a multiple of 8 bytes.
       offset = start + ((end - start + 8) & ~7);
     }
-    previous = path;
     // Regular files, and symlinks apart; not submodules (0o16) or sparse directory entries (0o04).
     // A path git would never write (absolute, `..`, a backslash) means a hand-made index: dropped.
     if (/^\/|(^|\/)\.\.(\/|$)|\\/.test(path)) continue;
@@ -88,14 +90,6 @@ export function tracked(root: string): { files: Set<string>; links: Set<string> 
   }
   return { files: paths, links };
 }
-
-const readOr = (path: string, limit = 1024 * 1024) => {
-  try {
-    return readText(path, limit);
-  } catch {
-    return "";
-  }
-};
 
 /** `excludesFile` in a config file's `[core]` section; the last one wins, as in git. */
 function excludesFileIn(config: string): string | undefined {
@@ -124,7 +118,7 @@ export function personalExcludes(root: string, env: NodeJS.ProcessEnv = process.
   const dir = gitDir(root);
   if (!dir) return [];
   // A linked worktree keeps info/ in the main repository's git directory.
-  const common = readOr(resolve(dir, "commondir"), 4096).trim();
+  const common = readText(resolve(dir, "commondir"), 4096).trim();
   const shared = common ? resolve(dir, common) : dir;
   const home = env.HOME || env.USERPROFILE || homedir();
   const xdg = env.XDG_CONFIG_HOME || resolve(home, ".config");
@@ -132,12 +126,12 @@ export function personalExcludes(root: string, env: NodeJS.ProcessEnv = process.
   const globals = env.GIT_CONFIG_GLOBAL ? [resolve(env.GIT_CONFIG_GLOBAL)] : [resolve(xdg, "git/config"), resolve(home, ".gitconfig")];
   let excludes: string | undefined;
   for (const config of [...globals, resolve(shared, "config")]) {
-    excludes = excludesFileIn(readOr(config)) ?? excludes;
+    excludes = excludesFileIn(readText(config, 1024 * 1024)) ?? excludes;
   }
   const global = excludes ? resolve(root, excludes.replace(/^~(?=$|[\\/])/, home)) : resolve(xdg, "git/ignore");
   // Lowest precedence first, as git reads them: the global file, then info/exclude; .gitignore files come after both.
   const patterns: string[] = [];
-  for (const file of [global, resolve(shared, "info/exclude")]) appendGitIgnoreFile(patterns, readOr(file), "");
+  for (const file of [global, resolve(shared, "info/exclude")]) appendGitIgnoreFile(patterns, readText(file, 1024 * 1024), "");
   return patterns;
 }
 

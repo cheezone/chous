@@ -1,5 +1,6 @@
 import type { Issue, IssueMessage, Rule, Value, Verdict } from "../../types";
 import type { MessageKey } from "../../i18n";
+import type { ProjectLock } from "../../vfs/lockfile";
 import type { WorkspaceSnapshot } from "../../vfs/snapshot";
 
 /** What every validator gets. The workspace is read through `snapshot`. */
@@ -7,13 +8,9 @@ export interface RuleValidatorContext {
   root: string;
   snapshot: WorkspaceSnapshot;
   rawIssues: Issue[];
+  lockfiles: Map<string, ProjectLock>;
   /** YYYY-MM-DD; defaults to the real date. Lets tests pin "now". */
   today?: string;
-}
-
-export interface RuleValidator<R extends Rule = Rule> {
-  canHandle(rule: Rule): rule is R;
-  validate(rule: R, context: RuleValidatorContext): Promise<void>;
 }
 
 /** Build an issue that inherits the rule's source, reason, value and verdict. */

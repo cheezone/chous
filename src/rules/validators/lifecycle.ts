@@ -1,9 +1,8 @@
 import { readText } from "../../fsutil";
 import { resolve } from "node:path";
-import type { LifecycleRule, Rule } from "../../types";
+import type { LifecycleRule } from "../../types";
 import type { RuleValidatorContext } from "./types";
 import { issueFromRule } from "./types";
-import { BaseRuleValidator } from "./base";
 import { EOL, eolDate, hasEnded, lineOf, type Product } from "../../taste/eol";
 import { FACT_EOL } from "../../facts";
 
@@ -32,8 +31,9 @@ export function enginesMajors(spec: string): number[] | undefined {
     if (!alt) return undefined;
     const hyphen = /^v?(\d+)(?:\.[\dx*]+)*\s+-\s+v?(\d+)(?:\.[\dx*]+)*$/.exec(alt);
     if (hyphen) {
-      if (Number(hyphen[2]) - Number(hyphen[1]) > SPAN) return undefined;
-      for (let m = Number(hyphen[1]); m <= Number(hyphen[2]); m++) majors.add(m);
+      const lo = Number(hyphen[1]), hi = Number(hyphen[2]);
+      if (!Number.isSafeInteger(lo) || !Number.isSafeInteger(hi) || hi - lo > SPAN) return undefined;
+      for (let m = lo; m <= hi; m++) majors.add(m);
       continue;
     }
     const pinned = pinnedVersion(alt);
@@ -42,17 +42,19 @@ export function enginesMajors(spec: string): number[] | undefined {
       continue;
     }
     let lo = 0;
-    let hi: number | undefined;
+    let hi = Infinity;
     for (const part of alt.split(/\s+/)) {
       const m = /^(>=|>|<=|<)v?(\d+)(?:\.(\d+))?/.exec(part);
       if (!m) return undefined;
       const n = Number(m[2]);
-      if (m[1] === ">=") lo = Math.max(lo, n);
-      else if (m[1] === ">") lo = Math.max(lo, n);
-      else if (m[1] === "<=") hi = n;
-      else hi = m[3] && Number(m[3]) > 0 ? n : n - 1;
+      if (!Number.isSafeInteger(n)) return undefined;
+      if (m[1]!.startsWith(">")) lo = Math.max(lo, n);
+      else {
+        const upper = m[1] === "<=" || Number(m[3]) > 0 ? n : n - 1;
+        hi = Math.min(hi, upper);
+      }
     }
-    if (hi === undefined || hi - lo > SPAN) return undefined;
+    if (hi - lo > SPAN) return undefined;
     for (let m = lo; m <= hi; m++) majors.add(m);
   }
   return majors.size ? [...majors].sort((a, b) => a - b) : undefined;
@@ -197,43 +199,36 @@ function findVersions(context: RuleValidatorContext, workflows: boolean): Found[
 }
 
 /** Runtimes and frameworks past their published end of life. */
-export class LifecycleRuleValidator extends BaseRuleValidator<LifecycleRule> {
-  canHandle(rule: Rule): rule is LifecycleRule {
-    return rule.kind === "lifecycle";
+export function checkLifecycle(rule: LifecycleRule, context: RuleValidatorContext): void {
+  const today = context.today ?? new Date().toISOString().slice(0, 10);
+  const found = findVersions(context, Boolean(rule.workflows));
+  for (const { product, version, file } of found) {
+    const date = eolDate(product, version);
+    if (!hasEnded(date, today)) continue;
+    const { label } = EOL[product];
+    const name = `${label} ${lineOf(product, version)}`;
+    context.rawIssues.push(issueFromRule(rule, {
+      path: `${resolve(context.root, file)}#eol:${product}`,
+      displayPath: file,
+      label: name,
+      message: date
+        ? { key: "issue.lifecycle.ended", params: { name, date, use: { t: `eol.${product}` } } }
+        : { key: "issue.lifecycle.unsupported", params: { name, use: { t: `eol.${product}` } } },
+    }));
   }
 
-  protected async validateInternal(rule: LifecycleRule, context: RuleValidatorContext) {
-    const today = context.today ?? new Date().toISOString().slice(0, 10);
-    const found = findVersions(context, Boolean(rule.workflows));
-    for (const { product, version, file } of found) {
-      const date = eolDate(product, version);
-      if (!hasEnded(date, today)) continue;
-      const { label } = EOL[product];
-      const name = `${label} ${lineOf(product, version)}`;
+  // A compatibility promise made only to versions that have all ended.
+  const declared = engines(context);
+  if (declared) {
+    const dates = declared.map((m) => eolDate("node", String(m)));
+    if (dates.every((d) => hasEnded(d, today))) {
+      const last = dates.sort().at(-1)!;
       context.rawIssues.push(issueFromRule(rule, {
-        path: `${resolve(context.root, file)}#eol:${product}`,
-        displayPath: file,
-        label: name,
-        message: date
-          ? { key: "issue.lifecycle.ended", params: { name, date, use: { t: `eol.${product}` } } }
-          : { key: "issue.lifecycle.unsupported", params: { name, use: { t: `eol.${product}` } } },
+        path: `${context.snapshot.manifest.path}#engines`,
+        displayPath: "package.json (engines.node)",
+        message: { key: "issue.lifecycle.declared", params: { versions: declared.map((m) => `Node ${m}`).join(", "), date: last, use: { t: "eol.node" } } },
       }));
     }
-
-    // A compatibility promise made only to versions that have all ended.
-    const declared = engines(context);
-    if (declared) {
-      const dates = declared.map((m) => eolDate("node", String(m)));
-      if (dates.every((d) => hasEnded(d, today))) {
-        const last = dates.sort().at(-1)!;
-        context.rawIssues.push(issueFromRule(rule, {
-          path: `${context.snapshot.manifest.path}#engines`,
-          displayPath: "package.json (engines.node)",
-          message: { key: "issue.lifecycle.declared", params: { versions: declared.map((m) => `Node ${m}`).join(", "), date: last, use: { t: "eol.node" } } },
-        }));
-      }
-    }
-    return { hitCount: found.length };
   }
 }
 

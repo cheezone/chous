@@ -1,29 +1,26 @@
-import { NoFilesRuleValidator } from "./no";
-import { DepsRuleValidator, LockedDeprecationsValidator } from "./deps";
-import { ManifestRuleValidator, WorkspaceRuleValidator } from "./manifest";
-import { LifecycleRuleValidator } from "./lifecycle";
-import { ContractsRuleValidator } from "./contracts";
-import { ArtifactsRuleValidator, LeftoverRuleValidator, TwinsRuleValidator } from "./hygiene";
-import { MeasuresRuleValidator } from "./measures";
 import type { Rule } from "../../types";
-import type { RuleValidator } from "./types";
+import type { RuleValidatorContext } from "./types";
+import { checkContracts } from "./contracts";
+import { checkDeps, checkDeprecated } from "./deps";
+import { checkArtifacts, checkLeftover, checkTwins } from "./hygiene";
+import { checkLifecycle } from "./lifecycle";
+import { checkManifest, checkWorkspace } from "./manifest";
+import { checkMeasures } from "./measures";
+import { checkNo } from "./no";
 
-const validators: RuleValidator[] = [
-  new NoFilesRuleValidator(),
-  new DepsRuleValidator(),
-  new LockedDeprecationsValidator(),
-  new ManifestRuleValidator(),
-  new WorkspaceRuleValidator(),
-  new LifecycleRuleValidator(),
-  new ContractsRuleValidator(),
-  new ArtifactsRuleValidator(),
-  new LeftoverRuleValidator(),
-  new MeasuresRuleValidator(),
-  new TwinsRuleValidator(),
-];
-
-export function findValidator(rule: Rule): RuleValidator | undefined {
-  return validators.find((v) => v.canHandle(rule));
+export function validate(rule: Rule, context: RuleValidatorContext): void {
+  switch (rule.kind) {
+    case "contracts": return checkContracts(rule, context);
+    case "deps": return checkDeps(rule, context);
+    case "deprecated": return checkDeprecated(rule, context);
+    case "artifacts": return checkArtifacts(rule, context);
+    case "leftover": return checkLeftover(rule, context);
+    case "twins": return checkTwins(rule, context);
+    case "lifecycle": return checkLifecycle(rule, context);
+    case "manifest": return checkManifest(rule, context);
+    case "workspace": return checkWorkspace(rule, context);
+    case "measures": return checkMeasures(rule, context);
+    case "no": return checkNo(rule, context);
+  }
+  rule satisfies never;
 }
-
-export type { RuleValidator, RuleValidatorContext } from "./types";
