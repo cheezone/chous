@@ -749,3 +749,32 @@ it("measures long sources unless the generated marker fits in the header, while 
       .toEqual([{ files: ["a.ts", "b.ts"], bytes: text.length }]);
   }
 });
+
+it("judges Go package clauses equally in short and measured sources on every scan", async () => {
+  const { root } = repo();
+  const path = join(root, "sample.go");
+  for (const pad of ["", "//" + "字".repeat(1200) + "\n"]) {
+    for (const [text, smell] of [
+      ["package Bad_Name_test\n", true], ["package clean_test\n", false],
+      ["// @generated\npackage Bad_Name\n", false], ["// no package clause\n", false],
+    ] as const) {
+      writeFileSync(path, text.startsWith("package") ? pad + text : text + pad);
+      const { issues } = await lintWorkspace({ root });
+      expect(issues.some((i) => i.message.key === "issue.contract.goPackageName")).toBe(smell);
+    }
+  }
+});
+
+it("counts line feeds and normalizes only adjacent CRLF bytes in mixed binary source content", async () => {
+  const { root } = repo();
+  for (const count of [999, 1000, 1001]) {
+    const chunks = Array.from({ length: count }, (_, i) =>
+      Buffer.from(i % 3 === 0 ? [0xff, 13, 13, 10] : i % 3 === 1 ? [0, 10] : [13, 10]));
+    const bytes = Buffer.concat(chunks);
+    writeFileSync(join(root, "mixed.ts"), bytes);
+    const { issues } = await lintWorkspace({ root });
+    const files = issues.find((i) => i.message.key === "issue.measure.longFiles")?.details?.files;
+    const crlf = chunks.filter((part) => part.at(-2) === 13).length;
+    expect(files).toEqual(count > 1000 ? [{ path: "mixed.ts", lines: count, bytes: bytes.length - crlf }] : undefined);
+  }
+});

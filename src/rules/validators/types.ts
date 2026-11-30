@@ -9,6 +9,7 @@ export interface RuleValidatorContext {
   snapshot: WorkspaceSnapshot;
   rawIssues: Issue[];
   lockfiles: Map<string, ProjectLock>;
+  goPackages?: Map<string, string>;
   rustPathNames?: Map<string, string[]>;
   /** YYYY-MM-DD; defaults to the real date. Lets tests pin "now". */
   today?: string;

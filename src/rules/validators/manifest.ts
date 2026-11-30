@@ -8,9 +8,9 @@ type Manifest = Record<string, unknown> & { name?: string };
 
 const DEP_FIELDS = ["dependencies", "devDependencies", "peerDependencies", "optionalDependencies"] as const;
 
-function readManifest(path: string): Manifest | undefined {
+export function readManifest(path: string, raw?: string): Manifest | undefined {
   try {
-    return JSON.parse(readText(path)) as Manifest;
+    return JSON.parse(raw ?? readText(path)) as Manifest;
   } catch {
     return undefined;
   }
@@ -19,7 +19,7 @@ function readManifest(path: string): Manifest | undefined {
 /** A package.json field that must not exist. */
 export function checkManifest(rule: ManifestRule, context: RuleValidatorContext): void {
   const { manifest } = context.snapshot;
-  const pkg = manifest.exists ? readManifest(manifest.path) : undefined;
+  const pkg = manifest.exists ? readManifest(manifest.path, manifest.raw) : undefined;
   if (pkg?.[rule.field] === undefined) return;
   context.rawIssues.push(issueFromRule(rule, {
     path: `${manifest.path}#field:${rule.field}`,
@@ -74,7 +74,7 @@ export function checkWorkspace(rule: WorkspaceRule, context: RuleValidatorContex
   const { root, snapshot } = context;
   const manifests: Array<{ dir: string; pkg: Manifest }> = [];
   for (const dir of [".", ...snapshot.workspace.packages.filter((p) => !context.snapshot.notOurs.test(`${p}/`))]) {
-    const pkg = readManifest(resolve(root, dir, "package.json"));
+    const pkg = readManifest(resolve(root, dir, "package.json"), dir === "." ? snapshot.manifest.raw : undefined);
     if (pkg) manifests.push({ dir, pkg });
   }
 

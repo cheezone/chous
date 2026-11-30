@@ -123,3 +123,27 @@
 (assert (not (afterInsert rel)))
 (check-sat)
 (pop)
+
+; A file below both raw limits stays below them after CRLF normalization.
+; Measurement can omit the CRLF count unless either raw limit is exceeded.
+(declare-const sourceSize Int)
+(declare-const sourceLines Int)
+(declare-const crlfCount Int)
+(declare-const byteLimit Int)
+(declare-const lineLimit Int)
+(push)
+(assert (and (>= crlfCount 0) (<= sourceSize byteLimit) (<= sourceLines lineLimit)))
+(assert (or (> (- sourceSize crlfCount) byteLimit) (> sourceLines lineLimit)))
+(check-sat)
+(pop)
+
+; Advancing past both characters of a matched CRLF cannot skip a second
+; CRLF starting inside the first one: the shared byte would be both LF and CR.
+(declare-const eolOffset Int)
+(define-fun crlf () String (str.++ (str.from_code 13) (str.from_code 10)))
+(push)
+(assert (>= eolOffset 0))
+(assert (= (str.substr content eolOffset 2) crlf))
+(assert (= (str.substr content (+ eolOffset 1) 2) crlf))
+(check-sat)
+(pop)

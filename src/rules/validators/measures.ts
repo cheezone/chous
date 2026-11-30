@@ -147,11 +147,11 @@ export function mirrorSets(sizes: Map<string, number>, hash: (rel: string) => st
   return { sets: result, covered };
 }
 
-/** Newlines in a buffer. */
-function lineCount(bytes: Buffer): number {
-  let lines = 0;
-  for (let i = bytes.indexOf(10); i >= 0; i = bytes.indexOf(10, i + 1)) lines++;
-  return lines;
+/** LF and CRLF each end at an LF, so occurrences of either delimiter cannot overlap. */
+function countDelimiter(text: string, delimiter: "\n" | "\r\n"): number {
+  let count = 0;
+  for (let i = text.indexOf(delimiter); i >= 0; i = text.indexOf(delimiter, i + delimiter.length)) count++;
+  return count;
 }
 
 /**
@@ -203,7 +203,7 @@ export function checkMeasures(rule: MeasuresRule, context: RuleValidatorContext)
     }
 
     if (instructions) {
-      const lines = lineCount(readBytes(entry.absPath, 4 * 1024 * 1024));
+      const lines = countDelimiter(readBytes(entry.absPath, 4 * 1024 * 1024).toString("latin1"), "\n");
       if (lines > MEASURES.instructionLines) {
         report(resolve(root, rel), rel, { key: "issue.measure.instructions", params: { lines, limit: MEASURES.instructionLines } }, "review", "order");
       }
@@ -229,14 +229,11 @@ export function checkMeasures(rule: MeasuresRule, context: RuleValidatorContext)
     }
     if (text.length === Math.min(size, READ_LIMIT)) rememberSource(context, rel, text);
     if (GENERATED.test(text.subarray(0, 1024).toString("latin1"))) continue;
-    let lines = 0;
-    // Line endings are the checkout's, not the content's: Windows turns \n into \r\n.
-    let crlf = 0;
-    for (let i = text.indexOf(10); i >= 0; i = text.indexOf(10, i + 1)) {
-      lines++;
-      if (text[i - 1] === 13) crlf++;
-    }
-    const bytes = size - crlf;
+    // Latin-1 maps every byte to one code unit, including invalid UTF-8.
+    const content = text.toString("latin1");
+    const lines = countDelimiter(content, "\n");
+    if (lines <= MEASURES.sourceLines && size <= MEASURES.sourceBytes) continue;
+    const bytes = size - countDelimiter(content, "\r\n");
     if (lines > MEASURES.sourceLines || bytes > MEASURES.sourceBytes) long.push({ path: rel, lines, bytes });
   }
 

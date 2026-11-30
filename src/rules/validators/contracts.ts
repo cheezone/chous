@@ -5,14 +5,19 @@ import type { MessageKey } from "../../i18n";
 import type { RuleValidatorContext } from "./types";
 import { issueFromRule } from "./types";
 import { FACTS } from "../../facts";
+import { goPackageName } from "../../facts/tools/go/go";
 import { rustPathNames } from "../../facts/tools/rust/rust";
 import type { ContractFile } from "../../facts/kit";
 
 /** Keep the contract evidence from an already-read source, without retaining the file body. */
 export function rememberSource(context: RuleValidatorContext, rel: string, bytes: Buffer): void {
-  if (!rel.endsWith(".rs")) return;
-  const declarations = context.rustPathNames ??= new Map();
-  declarations.set(rel, bytes.includes("#[path") ? rustPathNames(bytes.toString("utf8")) : []);
+  if (rel.endsWith(".go")) {
+    const name = goPackageName(bytes.toString("utf8"));
+    // A regex capture can retain the entire decoded source as a sliced string.
+    (context.goPackages ??= new Map()).set(rel, Buffer.from(name, "ascii").toString("ascii"));
+  } else if (rel.endsWith(".rs")) {
+    (context.rustPathNames ??= new Map()).set(rel, bytes.includes("#[path") ? rustPathNames(bytes.toString("utf8")) : []);
+  }
 }
 
 /** Runs every contract over each file: the facts in src/facts/. */
@@ -33,6 +38,7 @@ export function checkContracts(rule: ContractsRule, context: RuleValidatorContex
       dir: rel.includes("/") ? rel.slice(0, rel.lastIndexOf("/")) : "",
       text: () => (text ??= readText(entry.absPath)),
       all,
+      goPackageName: context.goPackages?.get(rel),
       rustPathNames: context.rustPathNames,
       ours: (other) => !context.snapshot.notOurs.test(other),
       read: (other) => (all.has(other) ? readText(resolve(root, other)) : ""),

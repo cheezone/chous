@@ -1,6 +1,9 @@
 import { tool } from "../../define";
 import { naming, STYLE } from "../../kinds";
 
+/** The declared name; an external test package adds the _test suffix. */
+export const goPackageName = (text: string) => /^package\s+(\w+)/m.exec(text)?.[1]?.replace(/_test$/, "") ?? "";
+
 export default tool({
   id: "go",
   name: "Go",
@@ -9,8 +12,7 @@ export default tool({
     naming({
       id: "goPackageName",
       match: /\.go$/,
-      // The name in the package clause; an external test package adds `_test` by design.
-      name: (f) => /^package\s+(\w+)/m.exec(f.text())?.[1]?.replace(/_test$/, ""),
+      name: (f) => f.goPackageName ?? goPackageName(f.text()),
       style: STYLE.oneWord,
       message: {
         en: "package {{name}}: Go package names are lower case and single words, with no underscores or mixedCaps",

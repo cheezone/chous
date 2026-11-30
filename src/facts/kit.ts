@@ -10,6 +10,8 @@ export type ContractFile = {
   name: string;
   dir: string;
   text(): string;
+  /** Go package name from source measurement, empty if the file has no clause. */
+  goPackageName?: string;
   /** Every file of the project, relative. */
   all: Set<string>;
   /** False for fixtures and vendored code: what the tools that put it there, or .gitattributes, say is not the project's. */

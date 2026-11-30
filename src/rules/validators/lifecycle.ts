@@ -1,3 +1,4 @@
+import { readManifest } from "./manifest";
 import { readText } from "../../fsutil";
 import { resolve } from "node:path";
 import type { LifecycleRule } from "../../types";
@@ -141,7 +142,7 @@ function byCodename(product: Product, raw: string): string | undefined {
  * pin and framework deps. `engines` is a promise of compatibility, not a
  * runtime, and is checked separately.
  */
-function findVersions(context: RuleValidatorContext, workflows: boolean): Found[] {
+function findVersions(context: RuleValidatorContext, workflows: boolean, pkg: Record<string, any> | undefined): Found[] {
   const { root, snapshot } = context;
   const found: Found[] = [];
   const at = (name: string) => resolve(root, name);
@@ -167,20 +168,13 @@ function findVersions(context: RuleValidatorContext, workflows: boolean): Found[
     for (const [image, tag] of baseImages(read(entry.absPath))) add(image, tag, rel);
   }
   for (const [rel, entry] of snapshot.byRel) {
-    if (entry.isDir || context.snapshot.notOurs.test(rel)) continue;
-    if (workflows && WORKFLOW.test(rel)) for (const [product, version] of workflowRuntimes(read(entry.absPath))) add(product, version, rel);
-    else if (DEVCONTAINER.test(rel)) for (const [product, version] of devcontainerRuntimes(read(entry.absPath))) add(product, version, rel);
+    if (entry.isDir) continue;
+    const runtimes = workflows && WORKFLOW.test(rel) ? workflowRuntimes : DEVCONTAINER.test(rel) ? devcontainerRuntimes : undefined;
+    if (!runtimes || snapshot.notOurs.test(rel)) continue;
+    for (const [product, version] of runtimes(read(entry.absPath))) add(product, version, rel);
   }
 
-  const manifest = snapshot.manifest;
-  if (manifest.exists) {
-    let pkg: Record<string, any> = {};
-    try {
-      const parsed = JSON.parse(read(manifest.path));
-      if (parsed && typeof parsed === "object") pkg = parsed; // `null`, `[]` and `"x"` hold nothing
-    } catch {
-      // not JSON
-    }
+  if (pkg) {
     if (typeof pkg.volta?.node === "string") add("node", pkg.volta.node, "package.json (volta)");
     const deps = { ...pkg.devDependencies, ...pkg.dependencies };
     // Frameworks whose schedule names the package that carries their version.
@@ -201,7 +195,9 @@ function findVersions(context: RuleValidatorContext, workflows: boolean): Found[
 /** Runtimes and frameworks past their published end of life. */
 export function checkLifecycle(rule: LifecycleRule, context: RuleValidatorContext): void {
   const today = context.today ?? new Date().toISOString().slice(0, 10);
-  const found = findVersions(context, Boolean(rule.workflows));
+  const { manifest } = context.snapshot;
+  const pkg = manifest.exists ? readManifest(manifest.path, manifest.raw) : undefined;
+  const found = findVersions(context, Boolean(rule.workflows), pkg);
   for (const { product, version, file } of found) {
     const date = eolDate(product, version);
     if (!hasEnded(date, today)) continue;
@@ -218,7 +214,8 @@ export function checkLifecycle(rule: LifecycleRule, context: RuleValidatorContex
   }
 
   // A compatibility promise made only to versions that have all ended.
-  const declared = engines(context);
+  const spec = (pkg?.engines as { node?: unknown } | undefined)?.node;
+  const declared = typeof spec === "string" ? enginesMajors(spec) : undefined;
   if (declared) {
     const dates = declared.map((m) => eolDate("node", String(m)));
     if (dates.every((d) => hasEnded(d, today))) {
@@ -229,16 +226,5 @@ export function checkLifecycle(rule: LifecycleRule, context: RuleValidatorContex
         message: { key: "issue.lifecycle.declared", params: { versions: declared.map((m) => `Node ${m}`).join(", "), date: last, use: { t: "eol.node" } } },
       }));
     }
-  }
-}
-
-function engines(context: RuleValidatorContext): number[] | undefined {
-  const { manifest } = context.snapshot;
-  if (!manifest.exists) return undefined;
-  try {
-    const spec = JSON.parse(read(manifest.path))?.engines?.node;
-    return typeof spec === "string" ? enginesMajors(spec) : undefined;
-  } catch {
-    return undefined;
   }
 }
