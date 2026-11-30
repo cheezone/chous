@@ -1,10 +1,11 @@
 import { closeSync, constants, fstatSync, openSync, readdir, readSync } from "node:fs";
 import { createHash } from "node:crypto";
 import { dirname, join, relative, resolve, sep } from "node:path";
-import { glob, type GlobOptions } from "tinyglobby";
+import type { GlobOptions } from "tinyglobby";
 
 /** tinyglobby converts backslashes in cwd to slashes even on POSIX. Keep that conversion off literal names. */
 export async function walkGlob(pattern: string | string[], opts: GlobOptions & { cwd: string; followSymbolicLinks: false }): Promise<string[]> {
+  const { glob } = await import("tinyglobby");
   const { cwd } = opts;
   if (sep !== "/" || !cwd.includes("\\")) return glob(pattern, opts);
 

@@ -57,45 +57,26 @@ function localeFromVscodeNls(
  * applied by the CLI before this function runs.
  */
 export function resolveSystemLang(input: SystemLangInput): SupportedLang {
-  const { platform, env, intlLocale } = input;
-  const intl = intlLocale ? mapToSupportedLang(intlLocale) : undefined;
-
-  if (platform === "win32") {
-    const explicit = localeFromPosixValue(env.LC_ALL) ?? localeFromPosixValue(env.LC_MESSAGES);
-    if (explicit) return explicit;
-    if (intl) return intl;
-    const osLocale = localeFromVscodeNls(env.VSCODE_NLS_CONFIG, "osLocale");
-    if (osLocale) return osLocale;
-    const fromLang = localeFromPosixValue(env.LANG) ?? localeFromPosixValue(env.LANGUAGE);
-    if (fromLang) return fromLang;
-    return "en";
-  }
-
-  const posix =
-    localeFromPosixValue(env.LC_ALL) ??
-    localeFromPosixValue(env.LC_MESSAGES) ??
-    localeFromPosixValue(env.LANG) ??
-    localeFromPosixValue(env.LANGUAGE);
-  if (posix) return posix;
-
-  const vscode =
-    localeFromVscodeNls(env.VSCODE_NLS_CONFIG, "locale") ??
-    localeFromVscodeNls(env.VSCODE_NLS_CONFIG, "osLocale");
-  if (vscode) return vscode;
-  if (intl) return intl;
-  return "en";
+  const { env } = input;
+  const explicit = localeFromPosixValue(env.LC_ALL) ?? localeFromPosixValue(env.LC_MESSAGES);
+  if (explicit) return explicit;
+  const lang = () => localeFromPosixValue(env.LANG) ?? localeFromPosixValue(env.LANGUAGE);
+  const intl = () => mapToSupportedLang(input.intlLocale ?? "");
+  const vscode = (field: "locale" | "osLocale") => localeFromVscodeNls(env.VSCODE_NLS_CONFIG, field);
+  if (input.platform === "win32") return intl() ?? vscode("osLocale") ?? lang() ?? "en";
+  return lang() ?? vscode("locale") ?? vscode("osLocale") ?? intl() ?? "en";
 }
 
 export function detectSystemLang(): SupportedLang {
-  let intlLocale: string | undefined;
-  try {
-    intlLocale = Intl.DateTimeFormat().resolvedOptions().locale;
-  } catch {
-    intlLocale = undefined;
-  }
   return resolveSystemLang({
     platform: process.platform,
     env: process.env,
-    intlLocale,
+    get intlLocale() {
+      try {
+        return Intl.DateTimeFormat().resolvedOptions().locale;
+      } catch {
+        return undefined;
+      }
+    },
   });
 }

@@ -2,7 +2,6 @@ import { existsSync, readdirSync, realpathSync, statSync } from "node:fs";
 import { basename, join, resolve, sep } from "node:path";
 import ignore from "ignore";
 import picomatch from "picomatch";
-import { getPackages } from "@manypkg/get-packages";
 import { gitIgnorePatternsFrom, loadGitIgnorePatterns, readText, toDisplayPath, walkGlob } from "../fsutil";
 import { personalExcludes, tracked as gitTracked } from "./git-index";
 import { gitignoreMatcher } from "./gitignore";
@@ -254,6 +253,7 @@ export function looksLikeMonorepo(root: string): boolean {
 async function listWorkspacePackages(root: string, skipDirs: string[] = []): Promise<WorkspaceInfo> {
   if (!looksLikeMonorepo(root)) return { packages: [], tool: "root" };
   try {
+    const { getPackages } = await import("@manypkg/get-packages");
     const result = await getPackages(root);
     if (resolve(result.rootDir) !== resolve(root)) return { packages: [], tool: result.tool.type };
     const packages = result.packages
