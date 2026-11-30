@@ -2,7 +2,7 @@ import { createHash } from "node:crypto";
 import { execFileSync } from "node:child_process";
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { join, normalize } from "node:path";
 import { afterEach, expect, it } from "vitest";
 import { FACTS } from "../../src/facts";
 import { nearest } from "../../src/facts/kit";
@@ -221,7 +221,7 @@ it("prefixes each independent repository's findings once while keeping the outer
   const repos = reposBelow(outer)!;
   expect(new Set(repos)).toEqual(new Set(paths.map((p) => join(outer, p))));
   for (const maxDepth of [0, 1, 2]) for (const lang of ["en", "zh"]) {
-    const expected = paths.filter((p) => p.split("/").length <= maxDepth);
+    const expected = paths.filter((p) => p.split("/").length <= maxDepth).map(normalize);
     const scan = await scanDirectory({ dir: outer, maxDepth, lang });
     expect(scan.repos.map((r) => r.root).sort()).toEqual(expected.length ? expected.sort() : ["."]);
     for (const r of scan.repos.filter((r) => r.root !== ".")) {
