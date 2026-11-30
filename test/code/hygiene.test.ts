@@ -318,6 +318,22 @@ describe("twins", () => {
 });
 
 describe("workspace lists", () => {
+  it("compares normalized sets without conflating a newline in a name with a list boundary", async () => {
+    for (const [a, b] of [["a", "b"], ["apps/*", "packages/*"], ["lib", "lib-old"]]) {
+      const yaml = `packages:\n  - '${a}'\n  - '${b}'\n`;
+      for (const [workspaces, differs] of [
+        [[b, `./${a}/`, a], false],
+        [[`${a}\n${b}`], true],
+      ] as const) {
+        const result = await claims({
+          "package.json": JSON.stringify({ private: true, workspaces }),
+          "pnpm-workspace.yaml": yaml,
+          [a.replace("*", "one") + "/package.json"]: JSON.stringify({ name: "one" }),
+        });
+        expect(result.includes("smell package.json (workspaces)")).toBe(differs);
+      }
+    }
+  });
   it("lets package.json and pnpm-workspace.yaml both list packages, as long as they agree", async () => {
     const files = (json: string[]) => ({
       "package.json": JSON.stringify({ private: true, workspaces: json }),

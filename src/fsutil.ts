@@ -1,11 +1,11 @@
-import { stat } from "node:fs/promises";
-import { closeSync, constants, existsSync, fstatSync, openSync, readdir, readSync } from "node:fs";
+import { closeSync, constants, fstatSync, openSync, readdir, readSync } from "node:fs";
 import { createHash } from "node:crypto";
 import { dirname, join, relative, resolve, sep } from "node:path";
-import { glob, type GlobOptions } from "tinyglobby";
+import type { GlobOptions } from "tinyglobby";
 
 /** tinyglobby converts backslashes in cwd to slashes even on POSIX. Keep that conversion off literal names. */
 export async function walkGlob(pattern: string | string[], opts: GlobOptions & { cwd: string; followSymbolicLinks: false }): Promise<string[]> {
+  const { glob } = await import("tinyglobby");
   const { cwd } = opts;
   if (sep !== "/" || !cwd.includes("\\")) return glob(pattern, opts);
 
@@ -17,12 +17,6 @@ export async function walkGlob(pattern: string | string[], opts: GlobOptions & {
   const matches = await glob(pattern, { ...opts, cwd: "/", absolute: false, fs: { readdir: rootedReaddir } });
   return opts.absolute ? matches.map((rel) => join(cwd, rel)) : matches;
 }
-
-export const DEFAULT_IGNORE_DIRS = new Set([
-  "node_modules",
-  "dist",
-  "build",
-]);
 
 /** What chous reads of any one file. The checks need a file's start, or a manifest; nothing needs more. */
 export const READ_LIMIT = 16 * 1024 * 1024;
@@ -64,9 +58,10 @@ export function hashFile(path: string): string | undefined {
   let fd: number | undefined;
   try {
     fd = openSync(path, constants.O_RDONLY | (constants.O_NONBLOCK ?? 0));
-    if (!fstatSync(fd).isFile()) return undefined;
+    const stat = fstatSync(fd);
+    if (!stat.isFile()) return undefined;
     const hash = createHash("sha256");
-    const chunk = Buffer.alloc(1024 * 1024);
+    const chunk = Buffer.allocUnsafe(Math.max(1, Math.min(stat.size, 1024 * 1024)));
     for (let n = readSync(fd, chunk, 0, chunk.length, null); n > 0; n = readSync(fd, chunk, 0, chunk.length, null)) hash.update(chunk.subarray(0, n));
     return hash.digest("hex");
   } catch {
@@ -88,27 +83,16 @@ export function toDisplayPath(absPath: string, root: string): string {
   return rel.split(sep).join("/");
 }
 
-export function exists(p: string): boolean {
-  return existsSync(p);
-}
-
-export async function isDirectory(p: string): Promise<boolean> {
-  try {
-    const s = await stat(p);
-    return s.isDirectory();
-  } catch {
-    return false;
-  }
-}
-
 export function appendGitIgnoreFile(
   allPatterns: string[],
   content: string,
   prefix: string,
 ): void {
+  // Parent directory names are literal even when they contain gitignore syntax.
+  prefix = prefix.replace(/[\\*?[\]#!]/g, "\\$&");
   const lines = content.split(/\r?\n/).filter((l) => l.trim() && !l.startsWith("#"));
   for (let line of lines) {
-    let isNegation = line.startsWith("!");
+    const isNegation = line.startsWith("!");
     if (isNegation) line = line.slice(1);
 
     const hasSlash = line.slice(0, -1).includes("/");
@@ -136,34 +120,22 @@ export async function loadGitIgnorePatterns(
   root: string,
   opts?: { rootOnly?: boolean; skip?: string[] },
 ): Promise<string[]> {
-  const allPatterns: string[] = [];
-  try {
-    if (opts?.rootOnly) {
-      const abs = resolve(root, ".gitignore");
-      if (existsSync(abs)) {
-        try {
-          appendGitIgnoreFile(allPatterns, readText(abs), "");
-        } catch { /* ignore */ }
-      }
-      return allPatterns;
-    }
-
-    const gitignoreFiles = await walkGlob("**/.gitignore", {
-      cwd: root,
-      dot: true,
-      ignore: ["**/node_modules/**", "**/.git/**", ...(opts?.skip ?? [])],
-      followSymbolicLinks: false,
-    });
-
-    for (const relFile of gitignoreFiles) {
-      const absFile = resolve(root, relFile);
-      const dir = dirname(relFile);
-      const prefix = dir === "." ? "" : dir + "/";
-      try {
-        appendGitIgnoreFile(allPatterns, readText(absFile), prefix);
-      } catch { /* ignore */ }
-    }
-  } catch { /* ignore */ }
-  return allPatterns;
+  const files = opts?.rootOnly ? [".gitignore"] : await walkGlob("**/.gitignore", {
+    cwd: root,
+    dot: true,
+    ignore: ["**/node_modules/**", "**/.git/**", ...(opts?.skip ?? [])],
+    followSymbolicLinks: false,
+  }).catch(() => []);
+  return gitIgnorePatternsFrom(root, files);
 }
 
+export function gitIgnorePatternsFrom(root: string, files: string[]): string[] {
+  const patterns: string[] = [];
+  // Parent rules must precede their children's even when directory reads finish out of order.
+  files.sort((a, b) => a.length - b.length);
+  for (const path of files) {
+    const dir = dirname(path);
+    appendGitIgnoreFile(patterns, readText(resolve(root, path)), dir === "." ? "" : dir + "/");
+  }
+  return patterns;
+}

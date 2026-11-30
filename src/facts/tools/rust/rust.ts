@@ -6,30 +6,53 @@ import { type ContractFile, nearest } from "../../kit";
 const TARGETS = /^(src\/bin|tests|examples|benches)\/|^build\.rs$/;
 
 /** Files a crate names with `#[path = "…"]`: the module keeps its own name, whatever the file is called. */
-const pathed = new WeakMap<Set<string>, Map<string, Set<string>>>();
-function namedByPath(f: ContractFile, crate: string): Set<string> {
-  const byCrate = pathed.get(f.all) ?? new Map<string, Set<string>>();
-  pathed.set(f.all, byCrate);
-  let files = byCrate.get(crate);
-  if (!files) {
-    files = new Set();
-    for (const rel of f.all) {
-      if (!rel.startsWith(crate) || !rel.endsWith(".rs")) continue;
-      for (const m of f.read(rel).matchAll(/#\[path\s*=\s*"([^"]+)"\]/g)) files.add(m[1]!.split("/").at(-1)!);
-    }
-    byCrate.set(crate, files);
+export function rustPathNames(text: string): string[] {
+  const names = new Set<string>();
+  for (const match of text.matchAll(/#\[path\s*=\s*"([^"]+)"\]/g)) names.add(match[1]!.split("/").at(-1)!);
+  return [...names];
+}
+
+type PathReader = () => string[];
+type Crate = { sources: PathReader[]; names?: Set<string> };
+const projects = new WeakMap<Set<string>, Map<string, Crate>>();
+
+function crateSources(f: ContractFile) {
+  const crates = new Map<string, Crate>();
+  for (const path of f.all) {
+    if (path === "Cargo.toml" || path.endsWith("/Cargo.toml")) crates.set(path.slice(0, -"Cargo.toml".length), { sources: [] });
   }
-  return files;
+  for (const path of f.all) {
+    if (!path.endsWith(".rs")) continue;
+    // A parent and a nested crate can both consult this file. Retain just its declarations.
+    let names: string[] | undefined;
+    const read = () => names ??= f.rustPathNames?.get(path) ?? rustPathNames(f.read(path));
+    crates.get("")?.sources.push(read);
+    for (let i = path.indexOf("/"); i >= 0; i = path.indexOf("/", i + 1)) crates.get(path.slice(0, i + 1))?.sources.push(read);
+  }
+  projects.set(f.all, crates);
+  return crates;
+}
+
+function namedByPath(f: ContractFile, crate: string): Set<string> {
+  const index = projects.get(f.all) ?? crateSources(f);
+  const entry = index.get(crate)!; // nearest() already found its Cargo.toml
+  if (!entry.names) {
+    const names = new Set<string>();
+    for (const read of entry.sources) for (const name of read()) names.add(name);
+    entry.names = names;
+    entry.sources.length = 0;
+  }
+  return entry.names;
 }
 
 /** The module a file is, by its name: a crate's own file, named as an identifier, not renamed by `#[path]`. */
 function moduleName(f: ContractFile): string | undefined {
-  const crate = nearest(f, "Cargo.toml");
-  if (crate === undefined || TARGETS.test(f.rel.slice(crate.length))) return undefined;
   const name = f.name.slice(0, -".rs".length);
   // `lib.miri.rs`, `http-client.rs`: not an identifier, so not a module by its own name.
-  if (!/^[A-Za-z_][A-Za-z0-9_]*$/.test(name)) return undefined;
-  return STYLE.snake.test(name) || namedByPath(f, crate).has(f.name) ? undefined : name;
+  if (STYLE.snake.test(name) || !/^[A-Za-z_][A-Za-z0-9_]*$/.test(name)) return undefined;
+  const crate = nearest(f, "Cargo.toml");
+  if (crate === undefined || TARGETS.test(f.rel.slice(crate.length))) return undefined;
+  return namedByPath(f, crate).has(f.name) ? undefined : name;
 }
 
 export default tool({

@@ -10,12 +10,16 @@ export type ContractFile = {
   name: string;
   dir: string;
   text(): string;
+  /** Go package name from source measurement, empty if the file has no clause. */
+  goPackageName?: string;
   /** Every file of the project, relative. */
   all: Set<string>;
   /** False for fixtures and vendored code: what the tools that put it there, or .gitattributes, say is not the project's. */
   ours(rel: string): boolean;
   /** Text of another file of the project, by relative path ("" when absent). */
   read(rel: string): string;
+  /** Rust path declarations already read during source measurement, relative to this project. */
+  rustPathNames?: ReadonlyMap<string, string[]>;
 };
 
 /**
@@ -24,12 +28,12 @@ export type ContractFile = {
  * Undefined when there is none.
  */
 export function nearest(file: ContractFile, name: string): string | undefined {
-  const parts = file.dir ? file.dir.split("/") : [];
-  for (let i = parts.length; i >= 0; i--) {
-    const prefix = parts.slice(0, i).map((p) => `${p}/`).join("");
-    if (file.all.has(`${prefix}${name}`)) return prefix;
+  let prefix = file.dir ? file.dir + "/" : "";
+  while (!file.all.has(prefix + name)) {
+    if (!prefix) return undefined;
+    prefix = prefix.slice(0, prefix.lastIndexOf("/", prefix.length - 2) + 1);
   }
-  return undefined;
+  return prefix;
 }
 
 /** The project a file belongs to: the directory of its nearest package.json, or the root. */
@@ -43,7 +47,7 @@ export const projectOf = (file: ContractFile) => nearest(file, "package.json") ?
  */
 export const generated = (file: ContractFile) => GENERATED.test(file.text().slice(0, 1024));
 // Markers as tools write them: case matters, so prose about "generated code" is not one.
-const GENERATED = /@generated\b|\bDO NOT (EDIT|MODIFY)\b|\b[Gg]enerated\b[^\n]{0,80}\b[Dd]o not (edit|modify)\b/;
+export const GENERATED = /@generated\b|\bDO NOT (EDIT|MODIFY)\b|\b[Gg]enerated\b[^\n]{0,80}\b[Dd]o not (edit|modify)\b/;
 
 /** JSON with comments and trailing commas, as tsconfig allows. */
 export function parseJsonc(text: string): any {

@@ -4,7 +4,7 @@ import { toDisplayPath } from "./fsutil";
 import { lintWorkspace } from "./rules/lint";
 import { formatIssueMessage } from "./rules/report";
 import { getT, type TFunction } from "./i18n";
-import type { Issue, LintResult } from "./types";
+import type { LintResult } from "./types";
 
 const DEFAULT_MAX_DEPTH = 4;
 
@@ -58,39 +58,28 @@ export function findGitRepos(dir: string, maxDepth = DEFAULT_MAX_DEPTH): string[
   return found;
 }
 
-async function scanOneRepo(opts: { root: string; lang: string }): Promise<ScanRepoResult> {
-  const { t } = getT(opts.lang);
-  const result: LintResult = await lintWorkspace({ root: opts.root });
-  const issues: ScanRepoResult["issues"] = result.issues.map((i: Issue) => ({
-    displayPath: i.displayPath,
-    message: formatIssueMessage(t, i.message),
-    verdict: i.verdict,
-    reason: i.reason && t(i.reason),
-    key: i.message.key,
-    value: i.value,
-    ...(i.details ? { details: i.details } : {}),
-  }));
-
-  return { root: opts.root, issues };
-}
-
 export async function scanDirectory(opts: {
   dir: string;
   lang?: string;
   maxDepth?: number;
 }): Promise<ScanResult> {
-  const lang = opts.lang ?? "en";
-  const repos = findGitRepos(opts.dir, opts.maxDepth ?? DEFAULT_MAX_DEPTH);
-  const results: ScanRepoResult[] = [];
-  for (const root of repos) {
-    results.push(await scanOneRepo({ root, lang }));
+  const abs = resolve(opts.dir);
+  const { t } = getT(opts.lang);
+  const repos: ScanRepoResult[] = [];
+  for (const root of findGitRepos(abs, opts.maxDepth ?? DEFAULT_MAX_DEPTH)) {
+    const result = await lintWorkspace({ root });
+    const issues = result.issues.map((i) => ({
+      displayPath: i.displayPath,
+      message: formatIssueMessage(t, i.message),
+      verdict: i.verdict,
+      reason: i.reason && t(i.reason),
+      key: i.message.key,
+      value: i.value,
+      ...(i.details ? { details: i.details } : {}),
+    }));
+    repos.push({ root: relative(abs, root) || ".", issues });
   }
-  return {
-    repos: results.map((r) => ({
-      ...r,
-      root: relative(resolve(opts.dir), r.root) || ".",
-    })),
-  };
+  return { repos };
 }
 
 export function formatScanText(result: ScanResult, t: TFunction): string {
@@ -125,13 +114,14 @@ export function reposBelow(dir: string): string[] | undefined {
 function prefixDetails(details: Record<string, unknown>, prefix: string): Record<string, unknown> {
   const at = (p: unknown) => (typeof p === "string" ? `${prefix}${p}` : p);
   const out: Record<string, unknown> = { ...details };
-  const list = (v: unknown) => (Array.isArray(v) ? v : undefined);
-  if (list(out.files)) out.files = list(out.files)!.map((f) => (typeof f === "object" && f ? { ...f, path: at((f as { path: unknown }).path) } : at(f)));
-  if (list(out.dirs)) out.dirs = list(out.dirs)!.map((d) => ({ ...(d as object), path: at((d as { path: unknown }).path) }));
-  if (list(out.versions)) out.versions = list(out.versions)!.map((v) => ({ ...(v as object), path: at((v as { path: unknown }).path) }));
-  if (list(out.docs)) out.docs = list(out.docs)!.map(at);
-  if (list(out.mirrors)) out.mirrors = list(out.mirrors)!.map((m) => ({ ...(m as object), dirs: ((m as { dirs: unknown[] }).dirs ?? []).map(at) }));
-  if (list(out.groups)) out.groups = list(out.groups)!.map((g) => ({ ...(g as object), files: ((g as { files: unknown[] }).files ?? []).map(at) }));
+  if (Array.isArray(out.files)) out.files = out.files.map((f) => typeof f === "object" && f ? { ...f, path: at(f.path) } : at(f));
+  for (const key of ["dirs", "versions"]) {
+    const items = out[key];
+    if (Array.isArray(items)) out[key] = items.map((item) => ({ ...item, path: at(item.path) }));
+  }
+  if (Array.isArray(out.docs)) out.docs = out.docs.map(at);
+  if (Array.isArray(out.mirrors)) out.mirrors = out.mirrors.map((m) => ({ ...m, dirs: (m.dirs ?? []).map(at) }));
+  if (Array.isArray(out.groups)) out.groups = out.groups.map((g) => ({ ...g, files: (g.files ?? []).map(at) }));
   return out;
 }
 
@@ -142,10 +132,10 @@ export async function lintRepos(dir: string, repos: string[]): Promise<LintResul
   const merged: LintResult = { root: abs, tastes: [], issues: [], workspacePackages: [], fileCount: 0 };
   const rels = repos.map((repo) => toDisplayPath(repo, abs));
   // The folder's own files are checked too, without the repositories inside it.
-  const outer = { root: abs, prefix: "", result: await lintWorkspace({ root: abs, skipDirs: rels }) };
-  const inner = [];
-  for (const [i, repo] of repos.entries()) inner.push({ root: repo, prefix: `${rels[i]}/`, result: await lintWorkspace({ root: repo }) });
-  for (const { prefix, result } of [outer, ...inner]) {
+  const workspaces = [{ root: abs, skipDirs: rels }, ...repos.map((root) => ({ root }))];
+  for (const [index, workspace] of workspaces.entries()) {
+    const result = await lintWorkspace(workspace);
+    const prefix = index ? `${rels[index - 1]}/` : "";
     for (const taste of result.tastes) if (!merged.tastes.includes(taste)) merged.tastes.push(taste);
     merged.workspacePackages!.push(...(result.workspacePackages ?? []).map((p) => `${prefix}${p}`));
     merged.fileCount! += result.fileCount ?? 0;
@@ -153,7 +143,7 @@ export async function lintRepos(dir: string, repos: string[]): Promise<LintResul
       merged.issues.push({
         ...issue,
         displayPath: issue.displayPath === "./" ? prefix || "./" : `${prefix}${issue.displayPath}`,
-        ...(issue.details && prefix ? { details: prefixDetails(issue.details, prefix) } : issue.details ? { details: issue.details } : {}),
+        ...(issue.details && prefix ? { details: prefixDetails(issue.details, prefix) } : {}),
       });
     }
   }

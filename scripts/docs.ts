@@ -6,7 +6,7 @@
  */
 import { readFileSync, writeFileSync } from "node:fs";
 import { resolve } from "node:path";
-import { catalog } from "./catalog";
+import { catalog, catalogMatches } from "./catalog";
 
 const check = process.argv.includes("--check");
 let stale = 0;
@@ -15,11 +15,11 @@ for (const [lang, file] of [["en", "facts.md"], ["zh", "facts.zh.md"]] as const)
   const want = catalog(lang);
   let have = "";
   try {
-    have = readFileSync(path, "utf8").replace(/\r\n/g, "\n"); // CRLF from a Windows checkout is not staleness
+    have = readFileSync(path, "utf8");
   } catch {
     // not written yet
   }
-  if (have === want) continue;
+  if (catalogMatches(have, want)) continue;
   stale++;
   if (check) console.log(`✗ docs/${file} is stale: run pnpm run docs`);
   else {

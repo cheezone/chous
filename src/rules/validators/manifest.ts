@@ -1,41 +1,33 @@
 import { readText } from "../../fsutil";
 import { resolve } from "node:path";
-import type { ManifestRule, Rule, WorkspaceRule } from "../../types";
+import type { ManifestRule, WorkspaceRule } from "../../types";
 import type { RuleValidatorContext } from "./types";
 import { issueFromRule } from "./types";
-import { BaseRuleValidator } from "./base";
 
 type Manifest = Record<string, unknown> & { name?: string };
 
 const DEP_FIELDS = ["dependencies", "devDependencies", "peerDependencies", "optionalDependencies"] as const;
 
-function readManifest(path: string): Manifest | undefined {
+export function readManifest(path: string, raw?: string): Manifest | undefined {
   try {
-    return JSON.parse(readText(path)) as Manifest;
+    return JSON.parse(raw ?? readText(path)) as Manifest;
   } catch {
     return undefined;
   }
 }
 
 /** A package.json field that must not exist. */
-export class ManifestRuleValidator extends BaseRuleValidator<ManifestRule> {
-  canHandle(rule: Rule): rule is ManifestRule {
-    return rule.kind === "manifest";
-  }
-
-  protected async validateInternal(rule: ManifestRule, context: RuleValidatorContext) {
-    const { manifest } = context.snapshot;
-    const pkg = manifest.exists ? readManifest(manifest.path) : undefined;
-    if (pkg?.[rule.field] === undefined) return { hitCount: 0 };
-    context.rawIssues.push(issueFromRule(rule, {
-      path: `${manifest.path}#field:${rule.field}`,
-      displayPath: "package.json",
-      label: rule.field,
-      message: { key: "issue.manifest.remove", params: { field: rule.field, reason: { t: rule.reason! } } },
-      reason: false,
-    }));
-    return { hitCount: 1 };
-  }
+export function checkManifest(rule: ManifestRule, context: RuleValidatorContext): void {
+  const { manifest } = context.snapshot;
+  const pkg = manifest.exists ? readManifest(manifest.path, manifest.raw) : undefined;
+  if (pkg?.[rule.field] === undefined) return;
+  context.rawIssues.push(issueFromRule(rule, {
+    path: `${manifest.path}#field:${rule.field}`,
+    displayPath: "package.json",
+    label: rule.field,
+    message: { key: "issue.manifest.remove", params: { field: rule.field, reason: { t: rule.reason! } } },
+    reason: false,
+  }));
 }
 
 /** The `packages` list of a pnpm-workspace.yaml, or undefined if there is none. */
@@ -65,8 +57,10 @@ function workspacesField(value: unknown): string[] | undefined {
 }
 
 function sameList(a: string[], b: string[]): boolean {
-  const norm = (l: string[]) => [...new Set(l.map((p) => p.replace(/^\.\//, "").replace(/\/$/, "")))].sort().join("\n");
-  return norm(a) === norm(b);
+  const normalize = (list: string[]) => new Set(list.map((p) => p.replace(/^\.\//, "").replace(/\/$/, "")));
+  const left = normalize(a);
+  const right = normalize(b);
+  return left.size === right.size && [...left].every((p) => right.has(p));
 }
 
 /** `^3.4.0`, `=19.2.3`, `3.x`, `v2` → the major; ranges, tags, `link:`, `catalog:`… → undefined. */
@@ -76,80 +70,69 @@ function majorOf(spec: string): string | undefined {
 }
 
 /** Monorepo root: one major version per dependency across packages. */
-export class WorkspaceRuleValidator extends BaseRuleValidator<WorkspaceRule> {
-  canHandle(rule: Rule): rule is WorkspaceRule {
-    return rule.kind === "workspace";
+export function checkWorkspace(rule: WorkspaceRule, context: RuleValidatorContext): void {
+  const { root, snapshot } = context;
+  const manifests: Array<{ dir: string; pkg: Manifest }> = [];
+  for (const dir of [".", ...snapshot.workspace.packages.filter((p) => !context.snapshot.notOurs.test(`${p}/`))]) {
+    const pkg = readManifest(resolve(root, dir, "package.json"), dir === "." ? snapshot.manifest.raw : undefined);
+    if (pkg) manifests.push({ dir, pkg });
   }
 
-  protected async validateInternal(rule: WorkspaceRule, context: RuleValidatorContext) {
-    const { root, snapshot } = context;
-    const manifests: Array<{ dir: string; pkg: Manifest }> = [];
-    for (const dir of [".", ...snapshot.workspace.packages.filter((p) => !context.snapshot.notOurs.test(`${p}/`))]) {
-      const pkg = readManifest(resolve(root, dir, "package.json"));
-      if (pkg) manifests.push({ dir, pkg });
-    }
+  const internal = new Set(manifests.map((m) => m.pkg.name).filter((n): n is string => Boolean(n)));
+  // name → major → "dir\0spec" (a set: one package may list a dependency in two fields)
+  const majors = new Map<string, Map<string, Set<string>>>();
 
-    const internal = new Set(manifests.map((m) => m.pkg.name).filter((n): n is string => Boolean(n)));
-    // name → major → "dir\0spec" (a set: one package may list a dependency in two fields)
-    const majors = new Map<string, Map<string, Set<string>>>();
-
-    for (const { dir, pkg } of manifests) {
-      for (const field of DEP_FIELDS) {
-        // Peer ranges are meant to be wide; they do not pin a version.
-        if (field === "peerDependencies") continue;
-        const deps = pkg[field];
-        if (!deps || typeof deps !== "object") continue;
-        for (const [name, raw] of Object.entries(deps as Record<string, unknown>)) {
-          if (internal.has(name)) continue;
-          if (typeof raw !== "string") continue; // a version is a string; anything else pins nothing
-          const spec = raw;
-          const major = majorOf(spec);
-          if (major === undefined) continue;
-          const byMajor = majors.get(name) ?? new Map<string, Set<string>>();
-          const specs = byMajor.get(major) ?? new Set<string>();
-          specs.add(`${dir}\u0000${spec}`);
-          byMajor.set(major, specs);
-          majors.set(name, byMajor);
-        }
+  for (const { dir, pkg } of manifests) {
+    for (const field of DEP_FIELDS) {
+      // Peer ranges are meant to be wide; they do not pin a version.
+      if (field === "peerDependencies") continue;
+      const deps = pkg[field];
+      if (!deps || typeof deps !== "object") continue;
+      for (const [name, raw] of Object.entries(deps as Record<string, unknown>)) {
+        if (internal.has(name)) continue;
+        if (typeof raw !== "string") continue; // a version is a string; anything else pins nothing
+        const spec = raw;
+        const major = majorOf(spec);
+        if (major === undefined) continue;
+        const byMajor = majors.get(name) ?? new Map<string, Set<string>>();
+        const specs = byMajor.get(major) ?? new Set<string>();
+        specs.add(`${dir}\u0000${spec}`);
+        byMajor.set(major, specs);
+        majors.set(name, byMajor);
       }
     }
+  }
 
-    let hitCount = 0;
+  // Two workspace lists that disagree. Both may exist on purpose (npm, Yarn and
+  // Bun read package.json); pnpm reads only its own and warns when they differ.
+  const yamlList = pnpmWorkspaceList(resolve(root, "pnpm-workspace.yaml"));
+  const rootPkg = manifests.find((m) => m.dir === ".")?.pkg;
+  const jsonList = workspacesField(rootPkg?.workspaces);
+  if (yamlList && jsonList && !sameList(yamlList, jsonList)) {
+    context.rawIssues.push(issueFromRule(rule, {
+      path: `${snapshot.manifest.path}#workspaces`,
+      displayPath: "package.json (workspaces)",
+      message: { key: "issue.workspace.listsDiffer", params: { json: jsonList.join(", "), yaml: yamlList.join(", ") } },
+    }));
+  }
 
-    // Two workspace lists that disagree. Both may exist on purpose (npm, Yarn and
-    // Bun read package.json); pnpm reads only its own and warns when they differ.
-    const yamlList = pnpmWorkspaceList(resolve(root, "pnpm-workspace.yaml"));
-    const rootPkg = manifests.find((m) => m.dir === ".")?.pkg;
-    const jsonList = workspacesField(rootPkg?.workspaces);
-    if (yamlList && jsonList && !sameList(yamlList, jsonList)) {
-      hitCount++;
-      context.rawIssues.push(issueFromRule(rule, {
-        path: `${snapshot.manifest.path}#workspaces`,
-        displayPath: "package.json (workspaces)",
-        message: { key: "issue.workspace.listsDiffer", params: { json: jsonList.join(", "), yaml: yamlList.join(", ") } },
-      }));
-    }
-
-    for (const [name, byMajor] of majors) {
-      hitCount++;
-      // Different majors can never resolve to one copy; same-major ranges usually do.
-      if (byMajor.size < 2) continue;
-      // The odd ones out first: the major fewer packages are on is the one a person looks for.
-      const groups = [...byMajor].sort(([a, x], [b, y]) => x.size - y.size || Number(a) - Number(b));
-      const versions = groups.flatMap(([, specs]) =>
-        [...specs].map((s) => {
-          const [dir, spec] = s.split("\u0000") as [string, string];
-          return { path: dir === "." ? "package.json" : `${dir}/package.json`, spec };
-        }),
-      );
-      context.rawIssues.push(issueFromRule(rule, {
-        path: `${snapshot.manifest.path}#drift:${name}`,
-        displayPath: "package.json",
-        label: name,
-        message: { key: "issue.workspace.drift", params: { name, majors: [...byMajor.keys()].sort((a, b) => Number(a) - Number(b)).join(", ") } },
-        details: { versions },
-      }));
-    }
-    return { hitCount };
+  for (const [name, byMajor] of majors) {
+    // Different majors can never resolve to one copy; same-major ranges usually do.
+    if (byMajor.size < 2) continue;
+    // The odd ones out first: the major fewer packages are on is the one a person looks for.
+    const groups = [...byMajor].sort(([a, x], [b, y]) => x.size - y.size || Number(a) - Number(b));
+    const versions = groups.flatMap(([, specs]) =>
+      [...specs].map((s) => {
+        const [dir, spec] = s.split("\u0000") as [string, string];
+        return { path: dir === "." ? "package.json" : `${dir}/package.json`, spec };
+      }),
+    );
+    context.rawIssues.push(issueFromRule(rule, {
+      path: `${snapshot.manifest.path}#drift:${name}`,
+      displayPath: "package.json",
+      label: name,
+      message: { key: "issue.workspace.drift", params: { name, majors: [...byMajor.keys()].sort((a, b) => Number(a) - Number(b)).join(", ") } },
+      details: { versions },
+    }));
   }
 }

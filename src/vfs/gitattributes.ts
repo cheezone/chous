@@ -28,10 +28,11 @@ function setting(tokens: string[], attr: string): boolean | null | undefined {
 function compile(pattern: string, base: string): ((rel: string) => boolean) | undefined {
   if (!pattern || pattern.endsWith("/")) return undefined; // a directory pattern names no file
   const anchored = pattern.includes("/");
-  const glob = `${base}${anchored ? pattern.replace(/^\//, "") : `**/${pattern}`}`;
+  const glob = anchored ? pattern.replace(/^\//, "") : `**/${pattern}`;
   try {
     // Git has no braces or extglobs: `{a,b}` is literal there, and never expands here.
-    return picomatch(glob, { dot: true, nobrace: true, noextglob: true });
+    const match = picomatch(glob, { dot: true, nobrace: true, noextglob: true });
+    return base ? (rel) => rel.startsWith(base) && match(rel.slice(base.length)) : match;
   } catch {
     return undefined;
   }
@@ -65,9 +66,7 @@ export function declaredNotOurs(files: Map<string, string>): (rel: string) => bo
   }
   if (rules.length === 0) return () => undefined;
 
-  const answers = new Map<string, boolean | undefined>();
   return (rel) => {
-    if (answers.has(rel)) return answers.get(rel);
     let vendored: boolean | undefined;
     let generated: boolean | undefined;
     for (const rule of rules) {
@@ -75,8 +74,6 @@ export function declaredNotOurs(files: Map<string, string>): (rel: string) => bo
       if ("vendored" in rule) vendored = rule.vendored;
       if ("generated" in rule) generated = rule.generated;
     }
-    const answer = vendored || generated ? true : vendored === false || generated === false ? false : undefined;
-    answers.set(rel, answer);
-    return answer;
+    return vendored || generated ? true : vendored === false || generated === false ? false : undefined;
   };
 }

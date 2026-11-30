@@ -59,3 +59,26 @@ describe("resolveSystemLang", () => {
     ).toBe("zh");
   });
 });
+
+it("reads the system locale only when higher-priority settings have no supported language", () => {
+  for (const platform of ["linux", "darwin", "win32"] as const) {
+    for (const explicit of [undefined, "fr", "en"] as const) {
+      for (const lang of [undefined, "zh"] as const) {
+        for (const editor of [undefined, "en"] as const) {
+          for (const system of [undefined, "zh"] as const) {
+            let reads = 0;
+            const actual = resolveSystemLang({
+              platform,
+              env: { LC_ALL: explicit, LANG: lang, VSCODE_NLS_CONFIG: JSON.stringify({ locale: editor, osLocale: editor }) },
+              get intlLocale() { reads++; return system; },
+            });
+            const override = explicit === "en" ? explicit : undefined;
+            const priority = platform === "win32" ? [override, system, editor, lang] : [override, lang, editor, system];
+            expect(actual).toBe(priority.find((value) => value !== undefined) ?? "en");
+            expect(reads).toBe(Number(!override && (platform === "win32" || (!lang && !editor))));
+          }
+        }
+      }
+    }
+  }
+});

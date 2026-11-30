@@ -1,9 +1,9 @@
+import { readManifest } from "./manifest";
 import { readText } from "../../fsutil";
 import { resolve } from "node:path";
-import type { LifecycleRule, Rule } from "../../types";
+import type { LifecycleRule } from "../../types";
 import type { RuleValidatorContext } from "./types";
 import { issueFromRule } from "./types";
-import { BaseRuleValidator } from "./base";
 import { EOL, eolDate, hasEnded, lineOf, type Product } from "../../taste/eol";
 import { FACT_EOL } from "../../facts";
 
@@ -32,8 +32,9 @@ export function enginesMajors(spec: string): number[] | undefined {
     if (!alt) return undefined;
     const hyphen = /^v?(\d+)(?:\.[\dx*]+)*\s+-\s+v?(\d+)(?:\.[\dx*]+)*$/.exec(alt);
     if (hyphen) {
-      if (Number(hyphen[2]) - Number(hyphen[1]) > SPAN) return undefined;
-      for (let m = Number(hyphen[1]); m <= Number(hyphen[2]); m++) majors.add(m);
+      const lo = Number(hyphen[1]), hi = Number(hyphen[2]);
+      if (!Number.isSafeInteger(lo) || !Number.isSafeInteger(hi) || hi - lo > SPAN) return undefined;
+      for (let m = lo; m <= hi; m++) majors.add(m);
       continue;
     }
     const pinned = pinnedVersion(alt);
@@ -42,17 +43,19 @@ export function enginesMajors(spec: string): number[] | undefined {
       continue;
     }
     let lo = 0;
-    let hi: number | undefined;
+    let hi = Infinity;
     for (const part of alt.split(/\s+/)) {
       const m = /^(>=|>|<=|<)v?(\d+)(?:\.(\d+))?/.exec(part);
       if (!m) return undefined;
       const n = Number(m[2]);
-      if (m[1] === ">=") lo = Math.max(lo, n);
-      else if (m[1] === ">") lo = Math.max(lo, n);
-      else if (m[1] === "<=") hi = n;
-      else hi = m[3] && Number(m[3]) > 0 ? n : n - 1;
+      if (!Number.isSafeInteger(n)) return undefined;
+      if (m[1]!.startsWith(">")) lo = Math.max(lo, n);
+      else {
+        const upper = m[1] === "<=" || Number(m[3]) > 0 ? n : n - 1;
+        hi = Math.min(hi, upper);
+      }
     }
-    if (hi === undefined || hi - lo > SPAN) return undefined;
+    if (hi - lo > SPAN) return undefined;
     for (let m = lo; m <= hi; m++) majors.add(m);
   }
   return majors.size ? [...majors].sort((a, b) => a - b) : undefined;
@@ -139,7 +142,7 @@ function byCodename(product: Product, raw: string): string | undefined {
  * pin and framework deps. `engines` is a promise of compatibility, not a
  * runtime, and is checked separately.
  */
-function findVersions(context: RuleValidatorContext, workflows: boolean): Found[] {
+function findVersions(context: RuleValidatorContext, workflows: boolean, pkg: Record<string, any> | undefined): Found[] {
   const { root, snapshot } = context;
   const found: Found[] = [];
   const at = (name: string) => resolve(root, name);
@@ -165,20 +168,13 @@ function findVersions(context: RuleValidatorContext, workflows: boolean): Found[
     for (const [image, tag] of baseImages(read(entry.absPath))) add(image, tag, rel);
   }
   for (const [rel, entry] of snapshot.byRel) {
-    if (entry.isDir || context.snapshot.notOurs.test(rel)) continue;
-    if (workflows && WORKFLOW.test(rel)) for (const [product, version] of workflowRuntimes(read(entry.absPath))) add(product, version, rel);
-    else if (DEVCONTAINER.test(rel)) for (const [product, version] of devcontainerRuntimes(read(entry.absPath))) add(product, version, rel);
+    if (entry.isDir) continue;
+    const runtimes = workflows && WORKFLOW.test(rel) ? workflowRuntimes : DEVCONTAINER.test(rel) ? devcontainerRuntimes : undefined;
+    if (!runtimes || snapshot.notOurs.test(rel)) continue;
+    for (const [product, version] of runtimes(read(entry.absPath))) add(product, version, rel);
   }
 
-  const manifest = snapshot.manifest;
-  if (manifest.exists) {
-    let pkg: Record<string, any> = {};
-    try {
-      const parsed = JSON.parse(read(manifest.path));
-      if (parsed && typeof parsed === "object") pkg = parsed; // `null`, `[]` and `"x"` hold nothing
-    } catch {
-      // not JSON
-    }
+  if (pkg) {
     if (typeof pkg.volta?.node === "string") add("node", pkg.volta.node, "package.json (volta)");
     const deps = { ...pkg.devDependencies, ...pkg.dependencies };
     // Frameworks whose schedule names the package that carries their version.
@@ -197,53 +193,38 @@ function findVersions(context: RuleValidatorContext, workflows: boolean): Found[
 }
 
 /** Runtimes and frameworks past their published end of life. */
-export class LifecycleRuleValidator extends BaseRuleValidator<LifecycleRule> {
-  canHandle(rule: Rule): rule is LifecycleRule {
-    return rule.kind === "lifecycle";
+export function checkLifecycle(rule: LifecycleRule, context: RuleValidatorContext): void {
+  const today = context.today ?? new Date().toISOString().slice(0, 10);
+  const { manifest } = context.snapshot;
+  const pkg = manifest.exists ? readManifest(manifest.path, manifest.raw) : undefined;
+  const found = findVersions(context, Boolean(rule.workflows), pkg);
+  for (const { product, version, file } of found) {
+    const date = eolDate(product, version);
+    if (!hasEnded(date, today)) continue;
+    const { label } = EOL[product];
+    const name = `${label} ${lineOf(product, version)}`;
+    context.rawIssues.push(issueFromRule(rule, {
+      path: `${resolve(context.root, file)}#eol:${product}`,
+      displayPath: file,
+      label: name,
+      message: date
+        ? { key: "issue.lifecycle.ended", params: { name, date, use: { t: `eol.${product}` } } }
+        : { key: "issue.lifecycle.unsupported", params: { name, use: { t: `eol.${product}` } } },
+    }));
   }
 
-  protected async validateInternal(rule: LifecycleRule, context: RuleValidatorContext) {
-    const today = context.today ?? new Date().toISOString().slice(0, 10);
-    const found = findVersions(context, Boolean(rule.workflows));
-    for (const { product, version, file } of found) {
-      const date = eolDate(product, version);
-      if (!hasEnded(date, today)) continue;
-      const { label } = EOL[product];
-      const name = `${label} ${lineOf(product, version)}`;
+  // A compatibility promise made only to versions that have all ended.
+  const spec = (pkg?.engines as { node?: unknown } | undefined)?.node;
+  const declared = typeof spec === "string" ? enginesMajors(spec) : undefined;
+  if (declared) {
+    const dates = declared.map((m) => eolDate("node", String(m)));
+    if (dates.every((d) => hasEnded(d, today))) {
+      const last = dates.sort().at(-1)!;
       context.rawIssues.push(issueFromRule(rule, {
-        path: `${resolve(context.root, file)}#eol:${product}`,
-        displayPath: file,
-        label: name,
-        message: date
-          ? { key: "issue.lifecycle.ended", params: { name, date, use: { t: `eol.${product}` } } }
-          : { key: "issue.lifecycle.unsupported", params: { name, use: { t: `eol.${product}` } } },
+        path: `${context.snapshot.manifest.path}#engines`,
+        displayPath: "package.json (engines.node)",
+        message: { key: "issue.lifecycle.declared", params: { versions: declared.map((m) => `Node ${m}`).join(", "), date: last, use: { t: "eol.node" } } },
       }));
     }
-
-    // A compatibility promise made only to versions that have all ended.
-    const declared = engines(context);
-    if (declared) {
-      const dates = declared.map((m) => eolDate("node", String(m)));
-      if (dates.every((d) => hasEnded(d, today))) {
-        const last = dates.sort().at(-1)!;
-        context.rawIssues.push(issueFromRule(rule, {
-          path: `${context.snapshot.manifest.path}#engines`,
-          displayPath: "package.json (engines.node)",
-          message: { key: "issue.lifecycle.declared", params: { versions: declared.map((m) => `Node ${m}`).join(", "), date: last, use: { t: "eol.node" } } },
-        }));
-      }
-    }
-    return { hitCount: found.length };
-  }
-}
-
-function engines(context: RuleValidatorContext): number[] | undefined {
-  const { manifest } = context.snapshot;
-  if (!manifest.exists) return undefined;
-  try {
-    const spec = JSON.parse(read(manifest.path))?.engines?.node;
-    return typeof spec === "string" ? enginesMajors(spec) : undefined;
-  } catch {
-    return undefined;
   }
 }

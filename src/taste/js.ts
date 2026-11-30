@@ -1,4 +1,4 @@
-import { taste } from "./define";
+import type { Rule } from "../types";
 import { DEPRECATED, depReason } from "./deps";
 
 export type JsProject = {
@@ -21,23 +21,18 @@ export const IN_TESTS = /(^|\/)(test|__tests__)\//;
  *
  * Picks no tools. It flags what has rotten: packages their authors ended.
  */
-export function js(project: JsProject = {}) {
-  const t = taste("js");
-
+export function js(project: JsProject = {}): Rule[] {
+  const source = { taste: "js" };
+  const rules: Rule[] = [];
   if (project.workspacePackage) {
-    t.no([...LOCKFILES, "pnpm-workspace.yaml"], { reason: "reason.nestedLockfile", value: "order" });
-    t.noField("packageManager", "reason.nestedPackageManager");
+    rules.push(
+      { kind: "no", names: [...LOCKFILES, "pnpm-workspace.yaml"], reason: "reason.nestedLockfile", value: "order", source },
+      { kind: "manifest", field: "packageManager", reason: "reason.nestedPackageManager", value: "order", source },
+    );
   }
-
-  t.deprecations();
-  for (const dep of DEPRECATED) t.obsolete(dep.names, dep.use, depReason(dep));
-
-  return t.rules;
-}
-
-/** Monorepo root: one major version of everything. */
-export function monorepo() {
-  const t = taste("monorepo");
-  t.workspace();
-  return t.rules;
+  rules.push({ kind: "deprecated", value: "modernity", source });
+  for (const dep of DEPRECATED) {
+    rules.push({ kind: "deps", names: dep.names, use: dep.use, reason: depReason(dep), value: "modernity", source });
+  }
+  return rules;
 }
