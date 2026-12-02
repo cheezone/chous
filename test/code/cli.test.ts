@@ -1,6 +1,8 @@
 import { describe, expect, it } from "vitest";
 import { spawnSync } from "node:child_process";
-import { resolve } from "node:path";
+import { join, resolve } from "node:path";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
 
 const PROJECT_ROOT = resolve(import.meta.dirname, "../..");
 const CLI_PATH = resolve(PROJECT_ROOT, "src/cli.ts");
@@ -66,6 +68,55 @@ describe("cli", () => {
   });
 });
 
+describe.each(["claude", "cursor"] as const)("%s hook installation", (agent) => {
+  const file = agent === "claude" ? "settings.json" : "hooks.json";
+  const stopEvent = agent === "claude" ? "Stop" : "stop";
+  const install = (dir: string) => runCli([agent, "install", "-l", "en"], dir);
+
+  it("preserves custom commands, hook options and top-level settings", () => {
+    const dir = mkdtempSync(join(tmpdir(), "chous-hook-"));
+    try {
+      const folder = join(dir, "." + agent);
+      mkdirSync(folder);
+      const path = join(folder, file);
+      const custom = { type: "command", command: `npx chous ${agent} stop && ./after-stop.sh` };
+      const managed = { type: "command", command: `bunx chous ${agent} stop -l auto`, timeout: 25 };
+      const entries = [custom, managed];
+      const stop = agent === "claude" ? [{ matcher: "", hooks: entries }] : entries;
+      writeFileSync(path, JSON.stringify({ custom: "keep", hooks: { [stopEvent]: stop } }));
+      expect(install(dir).code).toBe(0);
+      const first = readFileSync(path, "utf8");
+      const result = JSON.parse(first);
+      expect(result.custom).toBe("keep");
+      if (agent === "claude") expect(result.hooks.Stop).toHaveLength(1);
+      const hooks = agent === "claude" ? result.hooks.Stop[0].hooks : result.hooks.stop;
+      expect(hooks).toEqual([custom, { ...managed, command: `npx chous ${agent} stop -l auto` }]);
+      expect(install(dir).code).toBe(0);
+      expect(readFileSync(path, "utf8")).toBe(first);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it("leaves unreadable JSON and invalid hook structures intact", () => {
+    const dir = mkdtempSync(join(tmpdir(), "chous-hook-"));
+    try {
+      const folder = join(dir, "." + agent);
+      mkdirSync(folder);
+      const path = join(folder, file);
+      for (const raw of ['{"model":"sonnet",}', "null", JSON.stringify({ hooks: { [stopEvent]: "invalid" } })]) {
+        writeFileSync(path, raw);
+        const result = install(dir);
+        expect(result.code).toBe(1);
+        expect(result.stderr).toContain(file);
+        expect(readFileSync(path, "utf8")).toBe(raw);
+      }
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+});
+
 describe("plurals", () => {
   it("says one file, two files", async () => {
     const { getT } = await import("../../src/i18n");
@@ -89,6 +140,15 @@ describe("colors", () => {
 });
 
 describe("a folder of repositories", () => {
+  it("fails when the scan root is missing or is a file", () => {
+    for (const target of ["does-not-exist", "package.json"]) {
+      const result = runCli(["scan", target, "--json"]);
+      expect(result.code).toBe(2);
+      expect(result.stderr).toContain(target);
+      expect(result.stdout).toBe("");
+    }
+  });
+
   it("checks each repository as git sees it, in one report", async () => {
     const { mkdtempSync, mkdirSync, writeFileSync } = await import("node:fs");
     const { tmpdir } = await import("node:os");

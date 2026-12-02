@@ -103,6 +103,34 @@ describe("end of life", () => {
     expect(issues.map((i) => [i.displayPath, i.message.params?.date])).toEqual([["package.json (ESLint 8)", "2024-10-05"]]);
   });
 
+  it("reads a framework range from its matching lock entry", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "chous-framework-range-"));
+    const spec = "^2.7.0 || ^3.5.0";
+    writeFileSync(join(dir, "package.json"), JSON.stringify({ dependencies: { vue: spec } }));
+    const lint = async () => (await lintWorkspace({ root: dir })).issues
+      .filter((issue) => issue.ruleKind === "lifecycle").map((issue) => issue.displayPath);
+    const lock = (range: string, version: string) => writeFileSync(join(dir, "package-lock.json"), JSON.stringify({
+      lockfileVersion: 3, packages: { "": { dependencies: { vue: range } }, "node_modules/vue": { version } },
+    }));
+    expect(await lint()).toEqual([]);
+    lock(spec, "3.5.46");
+    expect(await lint()).toEqual([]);
+    lock(spec, "2.7.16");
+    expect(await lint()).toEqual(["package.json (Vue 2)"]);
+    lock("^2.7.0", "2.7.16");
+    expect(await lint()).toEqual([]);
+  });
+
+  it("resolves every FROM against the global Dockerfile arguments", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "chous-docker-args-"));
+    writeFileSync(join(dir, "Dockerfile"), [
+      "ARG NODE_VER=24", "ARG OLD_VER=16", "FROM node:${NODE_VER} AS build",
+      "ARG NODE_VER=14", "ARG OLD_VER=24", "FROM node:${NODE_VER}", "FROM node:${OLD_VER}",
+    ].join("\n"));
+    const issues = (await lintWorkspace({ root: dir, today: "2026-11-25" })).issues.filter((i) => i.ruleKind === "lifecycle");
+    expect(issues.map((i) => i.displayPath)).toEqual(["Dockerfile (Node 16)"]);
+  });
+
   it("knows Electron and Angular from dependencies, and a Django pinned in requirements", async () => {
     const dir = mkdtempSync(join(tmpdir(), "chous-eol-more-"));
     writeFileSync(join(dir, "package.json"), JSON.stringify({ name: "t", private: true, dependencies: { "@angular/core": "^17.3.0" }, devDependencies: { electron: "^28.1.0" } }), "utf8");

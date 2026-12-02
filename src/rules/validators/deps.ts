@@ -47,7 +47,7 @@ const LOCKFILES = ["pnpm-lock.yaml", "package-lock.json", "npm-shrinkwrap.json"]
  * the project's directory or above it (a workspace root's), up to the
  * repository's root, and only one that lists this project.
  */
-function lockedDependencies(root: string, lockfiles: Map<string, ProjectLock>): Map<string, Locked> | undefined {
+export function lockedDependencies(root: string, lockfiles: Map<string, ProjectLock>): Map<string, Locked> | undefined {
   let dir = resolve(root);
   for (let depth = 0; depth < 16; depth++) {
     for (const name of LOCKFILES) {

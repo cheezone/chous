@@ -69,9 +69,9 @@ packages:
 describe("lockfiles", () => {
   it("reads pnpm's resolved versions and deprecations, per project, through peers, aliases and documents", () => {
     expect(Object.fromEntries(parsePnpmLock(PNPM)(".")!)).toEqual({
-      "vue-i18n": { version: "9.14.5", deprecated: "v9 and v10 no longer supported. please migrate to v11." },
-      "@scope/fine": { version: "1.2.0" },
-      strip: { version: "4.2.3", deprecated: "It's old" },
+      "vue-i18n": { version: "9.14.5", specifier: "9.14.5", deprecated: "v9 and v10 no longer supported. please migrate to v11." },
+      "@scope/fine": { version: "1.2.0", specifier: "^1.0.0" },
+      strip: { version: "4.2.3", specifier: "npm:string-width@4", deprecated: "It's old" },
     });
     expect(parsePnpmLock(PNPM)("packages/shared")!.get("evalite")?.deprecated).toBe("No longer maintained. Recommended replacement: Langfuse.");
     expect(parsePnpmLock(PNPM)("elsewhere")).toBeUndefined();
@@ -79,7 +79,7 @@ describe("lockfiles", () => {
 
   it("reads pnpm lockfile 6 keys", () => {
     const v6 = "lockfileVersion: '6.0'\n\nimporters:\n\n  .:\n    dependencies:\n      left-pad:\n        specifier: ^1.3.0\n        version: 1.3.0\n\npackages:\n\n  /left-pad@1.3.0:\n    resolution: {integrity: sha512-x}\n    deprecated: use String.prototype.padStart()\n";
-    expect(parsePnpmLock(v6)(".")!.get("left-pad")).toEqual({ version: "1.3.0", deprecated: "use String.prototype.padStart()" });
+    expect(parsePnpmLock(v6)(".")!.get("left-pad")).toEqual({ version: "1.3.0", specifier: "^1.3.0", deprecated: "use String.prototype.padStart()" });
   });
 
   it("reads npm's lockfile, installed beside the project or hoisted", () => {
@@ -93,8 +93,8 @@ describe("lockfiles", () => {
         "apps/web/node_modules/glob": { version: "10.5.0" },
       },
     });
-    expect(Object.fromEntries(parseNpmLock(lock)(".")!)).toEqual({ glob: { version: "7.2.3", deprecated: "Old versions of glob are not supported" }, ok: { version: "1.0.0" } });
-    expect(parseNpmLock(lock)("apps/web")!.get("glob")).toEqual({ version: "10.5.0" });
+    expect(Object.fromEntries(parseNpmLock(lock)(".")!)).toEqual({ glob: { version: "7.2.3", specifier: "^7", deprecated: "Old versions of glob are not supported" }, ok: { version: "1.0.0", specifier: "1" } });
+    expect(parseNpmLock(lock)("apps/web")!.get("glob")).toEqual({ version: "10.5.0", specifier: "^10" });
     expect(parseNpmLock(lock)("apps/api")).toBeUndefined();
     expect(parseNpmLock("null")(".")).toBeUndefined();
   });
@@ -147,7 +147,7 @@ describe("workspace lock lookup", () => {
       const deprecated = "retired " + i;
       packages[dir === "." ? "" : dir] = { dependencies: { widget: version } };
       packages[base + "node_modules/widget"] = { version, deprecated };
-      importers.push(`  ${dir}:\n    dependencies:\n      widget:\n        version: ${version}`);
+      importers.push(`  ${dir}:\n    dependencies:\n      widget:\n        specifier: ${version}\n        version: ${version}`);
       versions.push(`  widget@${version}:\n    deprecated: ${deprecated}`);
     }
     for (const lookup of [
@@ -156,7 +156,7 @@ describe("workspace lock lookup", () => {
     ]) {
       for (const dir of [...dirs, ...dirs.toReversed()]) {
         const i = dirs.indexOf(dir);
-        expect([...lookup(dir)!]).toEqual([["widget", { version: i + ".0.0", deprecated: "retired " + i }]]);
+        expect([...lookup(dir)!]).toEqual([["widget", { version: i + ".0.0", specifier: i + ".0.0", deprecated: "retired " + i }]]);
       }
       expect(lookup("unlisted")).toBeUndefined();
     }

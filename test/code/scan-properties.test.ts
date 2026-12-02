@@ -472,6 +472,8 @@ it("keeps markers in hard-excluded directories discoverable at each eligible par
 it("uses literal cwd boundaries and keeps scoped glob queries independent of cache order", () => {
   const { root } = repo();
   const snap = createMemorySnapshot(root, { app: { "a.md": "", "a.ts": "" }, apr: { "a.ts": "" } });
+  const multiline = createMemorySnapshot(root, { "line\nbreak": { "a.ts": "" } });
+  expect(multiline.match("**/*.ts")).toEqual([join(root, "line\nbreak", "a.ts")]);
   // A NUL in one exact pattern must never alias a pair of valid patterns.
   for (const dir of ["app", "apr"]) {
     const names = ["a.ts", "a.md"];

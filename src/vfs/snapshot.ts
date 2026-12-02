@@ -19,15 +19,20 @@ export function mayContainArtifacts(snapshot: WorkspaceSnapshot, absolute: strin
   return !artifactFree.get(snapshot)?.has(absolute);
 }
 
+// Extremely deep globstars backtrack on every path. Use the same supported patterns at every stage.
+const supportedIgnore = (pattern: string) => (pattern.match(/\*\*/g)?.length ?? 0) <= 3;
+
 /** Discover visible files and nested ignore files in the same directory read. */
 function walkTree(root: string, skip: string[]) {
   const files: string[] = [];
-  const ignores: string[] = [];
+  const ignoreFiles = new Map<string, string[]>();
   const excluded = new Set(skip.map(normalizeRel));
   const free = new Set<string>();
-  const pending = [{ dir: "", visible: true }];
+  const pending = [{ dir: "", visible: true, prune: [] as ReturnType<typeof gitignoreMatcher>[] }];
   while (pending.length) {
-    const { dir, visible } = pending.pop()!;
+    const current = pending.pop()!;
+    const { dir, visible } = current;
+    let prune = current.prune;
     const absolute = resolve(root, dir);
     let entries;
     try {
@@ -35,22 +40,33 @@ function walkTree(root: string, skip: string[]) {
     } catch {
       continue;
     }
+    if (entries.some((entry) => entry.name === ".gitignore" && entry.isFile())) {
+      const file = dir ? dir + "/.gitignore" : ".gitignore";
+      const local = gitIgnorePatternsFrom(root, [file]).filter(supportedIgnore);
+      if (local.length) {
+        ignoreFiles.set(file, local);
+        // A local exception can undo inherited rules. Leave those decisions to the full matcher.
+        const matcher = gitignoreMatcher(local);
+        prune = local.some((rule) => rule.startsWith("!")) ? [matcher] : [...prune, matcher];
+      }
+    }
     // Non-ASCII names may have filesystem-specific case aliases. Probe those directories normally.
     if (entries.every(({ name }) => /^[a-z0-9_. -]+$/i.test(name) && !artifactNames.has(name.toLowerCase()))) free.add(absolute);
     for (const entry of entries) {
       const name = entry.name;
       const rel = dir ? dir + "/" + name : name;
       if (entry.isDirectory()) {
-        if (name !== ".git" && name !== "node_modules" && !excluded.has(rel)) {
-          pending.push({ dir: rel, visible: visible && !HARD_DIRS.has(name) });
+        // Git cannot re-include a file under an excluded directory. Indexed files are added separately.
+        if (name !== ".git" && name !== "node_modules" && !excluded.has(rel) && !prune.some((matcher) => matcher.ignores(rel + "/"))) {
+          pending.push({ dir: rel, visible: visible && !HARD_DIRS.has(name), prune });
         }
       } else if (entry.isFile()) {
         if (visible && !HARD_DIRS.has(name) && !excluded.has(rel)) files.push(rel);
-        if (name === ".gitignore") ignores.push(rel);
       }
     }
   }
-  return { files, patterns: gitIgnorePatternsFrom(root, ignores), free };
+  const patterns = [...ignoreFiles].sort(([a], [b]) => a.length - b.length).flatMap(([, rules]) => rules);
+  return { files, patterns, free };
 }
 
 export type VfsEntry = {
@@ -353,7 +369,7 @@ function buildMatchers(root: string, byRel: Map<string, VfsEntry>, byAbs: Map<st
       // Do NOT enable bash mode — it makes `*.md` match nested paths like bash globstar.
       // Keep tinyglobby-compatible semantics: `*` does not cross `/`, only `**` does.
       const normalizedPat = matchPat.replace(/^\.\//, "");
-      const isMatch = picomatch(normalizedPat, { dot: true });
+      const isMatch = picomatch(normalizedPat, { dot: true, flags: "s" });
       const direct = !normalizedPat.includes("/") && !normalizedPat.includes("**");
       const base = cwdRel ? cwdRel + "/" : "";
       // A literal directory prefix selects descendants. Leave extglobs and escapes to picomatch.
@@ -410,8 +426,7 @@ export async function buildWorkspaceSnapshot(opts: BuildSnapshotOptions): Promis
   const [{ patterns, files: fileMatches, dirs: dirMatches, free }, workspace] = await Promise.all([
     entries, listWorkspacePackages(root, opts.skipDirs),
   ]);
-  // A pattern stacking `**/` segments makes the matcher backtrack for every deep path; git users never need more than a few.
-  const safePatterns = patterns.filter((p) => (p.match(/\*\*/g)?.length ?? 0) <= 3);
+  const safePatterns = shallow ? patterns.filter(supportedIgnore) : patterns;
   const gitignore = gitignoreMatcher(safePatterns);
   // What git tracks is committed, whatever .gitignore says: a force-added file counts.
   const index = shallow || rootOnly ? undefined : gitTracked(root);

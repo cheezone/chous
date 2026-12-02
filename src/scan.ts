@@ -36,7 +36,8 @@ export function findGitRepos(dir: string, maxDepth = DEFAULT_MAX_DEPTH): string[
     let entries: Dirent[];
     try {
       entries = readdirSync(current, { withFileTypes: true });
-    } catch {
+    } catch (error) {
+      if (depth === 0) throw error;
       return;
     }
     if (entries.some((entry) => entry.name === ".git")) {

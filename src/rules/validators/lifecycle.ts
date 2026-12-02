@@ -1,3 +1,4 @@
+import { lockedDependencies } from "./deps";
 import { readManifest } from "./manifest";
 import { readText } from "../../fsutil";
 import { resolve } from "node:path";
@@ -70,10 +71,17 @@ const DOCKERFILE = /^(Docker|Container)file(\..+)?$|\.(docker|container)file$/i;
  */
 function baseImages(text: string): Array<[Product, string]> {
   const args = new Map<string, string>();
-  for (const m of text.matchAll(/^[ \t]*ARG[ \t]+(\w+)=["']?([^\s"']{1,128})/gim)) args.set(m[1]!, m[2]!);
+  let beforeFirstStage = true;
   const images: Array<[Product, string]> = [];
   for (const line of text.split("\n")) {
-    if (!/^[ \t]*FROM[ \t]/i.test(line)) continue;
+    if (!/^[ \t]*FROM[ \t]/i.test(line)) {
+      if (beforeFirstStage) {
+        const arg = /^[ \t]*ARG[ \t]+(\w+)=["']?([^\s"']{1,128})/i.exec(line);
+        if (arg) args.set(arg[1]!, arg[2]!);
+      }
+      continue;
+    }
+    beforeFirstStage = false;
     // ARG defaults filled into this line only, and only short ones: an image reference is never long.
     const from = line.slice(0, 1024).replace(/\$\{(\w+)(?::?-([^}]*))?\}|\$(\w+)/g, (all, braced, fallback, bare) => args.get(braced ?? bare) ?? fallback ?? all);
     const m = /^[ \t]*FROM[ \t]+(?:--\S+[ \t]+)*(?:[\w.-]+(?::\d+)?\/)*(node|python):([\w.-]+)/i.exec(from);
@@ -179,7 +187,15 @@ function findVersions(context: RuleValidatorContext, workflows: boolean, pkg: Re
     const deps = { ...pkg.devDependencies, ...pkg.dependencies };
     // Frameworks whose schedule names the package that carries their version.
     for (const { product, dep } of FACT_EOL) {
-      if (dep && typeof deps[dep] === "string") add(product, deps[dep].split(".")[0], "package.json");
+      if (!dep || typeof deps[dep] !== "string") continue;
+      const spec: string = deps[dep];
+      if (pinnedVersion(spec)) {
+        add(product, spec, "package.json");
+      } else if (/^[v\d~^<>=*xX][\da-z~^<>=*|.+\s-]*$/i.test(spec.trim())) {
+        // A range spanning release lines needs the version locked for this exact declaration.
+        const locked = lockedDependencies(root, context.lockfiles)?.get(dep);
+        if (locked?.specifier === spec) add(product, locked.version, "package.json");
+      }
     }
   }
 

@@ -257,8 +257,20 @@ export function checkMeasures(rule: MeasuresRule, context: RuleValidatorContext)
   const groups: Array<{ files: string[]; bytes: number }> = [];
   for (const [bytes, paths] of bySize) {
     if (paths.length < 2) continue;
-    for (const [digest, same] of Map.groupBy(paths, hashOf)) {
-      if (digest && same.length > 1) groups.push({ files: same, bytes });
+    // Different prefixes rule out a copy. Verify every remaining candidate with the whole-file hash.
+    let candidates: Iterable<string[]> = [paths];
+    if (bytes >= 1024 * 1024 && paths.some((rel) => !hashes.has(rel))) {
+      const prefixes = Map.groupBy(paths, (rel) => {
+        const head = readBytes(resolve(root, rel), 4096);
+        return head.length === 4096 ? hash("sha256", head) : undefined;
+      });
+      if (!prefixes.has(undefined)) candidates = prefixes.values();
+    }
+    for (const batch of candidates) {
+      if (batch.length < 2) continue;
+      for (const [digest, same] of Map.groupBy(batch, hashOf)) {
+        if (digest && same.length > 1) groups.push({ files: same, bytes });
+      }
     }
   }
   // Whole directories copied: one finding for them, and their files leave the list of copies.

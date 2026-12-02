@@ -1,9 +1,10 @@
 #!/usr/bin/env node
 import { dirname, relative, resolve, sep } from "node:path";
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { stdin } from "node:process";
 import { fileURLToPath } from "node:url";
 import { checkWorkspaces } from "./agents/core";
+import { hookList, readHookSettings, upsertHook } from "./agents/settings";
 import { handleClaudeHook, installClaudeHooks } from "./agents/claude";
 import { lintWorkspace } from "./rules/lint";
 import { findGitRepos, lintRepos, reposBelow } from "./scan";
@@ -141,34 +142,24 @@ function installCursorHook(cwd: string): { code: number; installed: boolean } {
   const cursorDir = resolve(cwd, ".cursor");
   const hooksJsonPath = resolve(cursorDir, "hooks.json");
   const runner = getRunnerCommand();
-  const afterEdit = `${runner} ${APP_NAME} cursor after-edit -l auto`;
-  const stop = `${runner} ${APP_NAME} cursor stop -l auto`;
-
-  let existing: { version?: number; hooks?: Record<string, CursorHook[]> } = {};
-  if (existsSync(hooksJsonPath)) {
-    try {
-      existing = JSON.parse(readFileSync(hooksJsonPath, "utf8"));
-    } catch {
-      // Rewrite a broken file.
-    }
-  }
-
-  const hooks = { ...existing.hooks };
-  const upsert = (list: CursorHook[] | undefined, sub: string, command: string) => {
-    const kept = (Array.isArray(list) ? list : []).filter((h) => !h.command?.includes(`${APP_NAME} cursor ${sub}`));
-    return [...kept, { command }];
+  const existing = readHookSettings(hooksJsonPath);
+  if (!existing) return { code: 1, installed: false };
+  const hooks = { ...(existing.hooks as Record<string, CursorHook[]> | undefined) };
+  if (!hookList(hooks.afterFileEdit) || !hookList(hooks.stop)) return { code: 1, installed: false };
+  const upsert = (list: CursorHook[], sub: string) => {
+    const suffix = ` ${APP_NAME} cursor ${sub} -l auto`;
+    const previous = (runner === "npx" ? "bunx" : "npx") + suffix;
+    return upsertHook(list, { command: runner + suffix }, previous);
   };
-  const has = (list: CursorHook[] | undefined, command: string) =>
-    Array.isArray(list) && list.some((h) => h.command === command);
-
-  if (has(hooks.afterFileEdit, afterEdit) && has(hooks.stop, stop)) return { code: 0, installed: false };
-
-  hooks.afterFileEdit = upsert(hooks.afterFileEdit, "after-edit", afterEdit);
-  hooks.stop = upsert(hooks.stop, "stop", stop);
+  const afterEdit = hooks.afterFileEdit ?? [];
+  const stop = hooks.stop ?? [];
+  hooks.afterFileEdit = upsert(afterEdit, "after-edit");
+  hooks.stop = upsert(stop, "stop");
+  if (hooks.afterFileEdit === afterEdit && hooks.stop === stop) return { code: 0, installed: false };
 
   try {
     mkdirSync(cursorDir, { recursive: true });
-    writeFileSync(hooksJsonPath, JSON.stringify({ version: existing.version ?? 1, hooks }, null, 2) + "\n", "utf8");
+    writeFileSync(hooksJsonPath, JSON.stringify({ ...existing, version: existing.version ?? 1, hooks }, null, 2) + "\n", "utf8");
     return { code: 0, installed: true };
   } catch {
     return { code: 1, installed: false };
@@ -268,6 +259,7 @@ async function main() {
       const result = installCursorHook(opts.cwd);
       if (result.installed) console.log(t("cli.install.cursorHooksInstalled"));
       if (result.code === 0) console.log(t("cli.install.credit"));
+      else console.error(t("cli.error.hookSettings", { path: ".cursor/hooks.json" }));
       process.exitCode = result.code;
       return;
     }
@@ -280,6 +272,7 @@ async function main() {
       const result = installClaudeHooks(opts.cwd, getRunnerCommand());
       if (result.installed) console.log(t("cli.install.claudeHooksInstalled"));
       if (result.code === 0) console.log(t("cli.install.credit"));
+      else console.error(t("cli.error.hookSettings", { path: ".claude/settings.json" }));
       process.exitCode = result.code;
       return;
     }
