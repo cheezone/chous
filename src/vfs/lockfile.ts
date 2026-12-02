@@ -8,7 +8,7 @@
  * and only a few known keys matter.
  */
 
-export type Locked = { version: string; deprecated?: string };
+export type Locked = { version: string; specifier?: string; deprecated?: string };
 
 export type ProjectLock = (importer: string) => Map<string, Locked> | undefined;
 
@@ -41,19 +41,22 @@ function packageKey(key: string): string {
  * relative to the lockfile, `.` for its own: the lockfile must list it.
  */
 export function parsePnpmLock(text: string): ProjectLock {
-  const projects = new Map<string, Map<string, string>>();
+  type Resolution = { specifier?: string; version?: string };
+  const projects = new Map<string, Map<string, Resolution>>();
   const deprecated = new Map<string, string>();
   let section = "";
-  let versions: Map<string, string> | undefined;
+  let versions: Map<string, Resolution> | undefined;
   let inDeps = false;
-  let dep: string | undefined;
+  let dep: Resolution | undefined;
   let pkg: string | undefined;
   for (const raw of text.split("\n")) {
     const line = raw.endsWith("\r") ? raw.slice(0, -1) : raw;
     if (!line.trim()) continue;
     if (!line.startsWith(" ")) {
       section = line === "---" ? "" : line;
-      versions = pkg = dep = undefined;
+      versions = undefined;
+      pkg = undefined;
+      dep = undefined;
       continue;
     }
     if (section === "importers:") {
@@ -76,11 +79,12 @@ export function parsePnpmLock(text: string): ProjectLock {
       if (!inDeps) continue;
       m = /^      (\S.*?):$/.exec(line);
       if (m) {
-        dep = unquote(m[1]!);
+        dep = {};
+        versions.set(unquote(m[1]!), dep);
         continue;
       }
-      m = /^        version:[ \t]+(.+)$/.exec(line);
-      if (dep && m) versions.set(dep, unquote(m[1]!));
+      m = /^        (specifier|version):[ \t]+(.+)$/.exec(line);
+      if (dep && m) dep[m[1] as keyof Resolution] = unquote(m[2]!);
     } else if (section === "packages:") {
       const m = /^  (\S.*):$/.exec(line);
       if (m) {
@@ -95,13 +99,13 @@ export function parsePnpmLock(text: string): ProjectLock {
     const versions = projects.get(importer);
     if (!versions) return undefined;
     const locked = new Map<string, Locked>();
-    for (const [name, resolved] of versions) {
+    for (const [name, { version: resolved, specifier }] of versions) {
       // `link:` and `file:` are the project's own; an npm alias resolves to `other@1.0.0`.
-      if (/^(link|file|workspace):/.test(resolved)) continue;
+      if (!resolved || /^(link|file|workspace):/.test(resolved)) continue;
       const plain = packageKey(resolved);
       const key = plain.lastIndexOf("@") > 0 ? plain : `${name}@${plain}`;
       const version = key.slice(key.lastIndexOf("@") + 1);
-      locked.set(name, { version, ...(deprecated.has(key) ? { deprecated: deprecated.get(key) } : {}) });
+      locked.set(name, { version, specifier, ...(deprecated.has(key) ? { deprecated: deprecated.get(key) } : {}) });
     }
     return locked;
   };
@@ -130,12 +134,13 @@ export function parseNpmLock(text: string): ProjectLock {
     for (const section of SECTIONS) {
       const deps = own[section];
       if (!deps || typeof deps !== "object") continue;
-      for (const name of Object.keys(deps)) {
+      for (const [name, specifier] of Object.entries(deps)) {
         // Installed beside the project, or hoisted to the root.
         const entry = entries[`${base ? `${base}/` : ""}node_modules/${name}`] ?? entries[`node_modules/${name}`];
         if (!entry || typeof entry.version !== "string") continue;
         locked.set(name, {
           version: entry.version,
+          ...(typeof specifier === "string" ? { specifier } : {}),
           ...(typeof entry.deprecated === "string" ? { deprecated: entry.deprecated } : {}),
         });
       }

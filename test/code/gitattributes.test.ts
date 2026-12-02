@@ -25,6 +25,7 @@ describe(".gitattributes", () => {
     ]));
     expect(declared("测试数据/a.json")).toBe(true);
     expect(declared("api/v1/user.pb.go")).toBe(true);
+    expect(declared("api/line\nbreak/user.pb.go")).toBe(true);
     expect(declared("third_party/zlib/zlib.c")).toBe(true);
     expect(declared("third_party/ours/patch.c")).toBe(false);
     // A deeper file wins over a shallower one.

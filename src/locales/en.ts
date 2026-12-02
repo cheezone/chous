@@ -23,6 +23,7 @@ export default {
       helpHint: "Show help",
     },
     error: {
+      hookSettings: "Could not install hooks. Check the JSON, hook structure and permissions in {{path}}.",
       missingLangValue: "Missing value for --lang (supported: {{supported}})",
       unsupportedLang: "Unsupported language: {{code}} (supported: {{supported}})",
       unknownArg: "Unknown argument: {{arg}}",

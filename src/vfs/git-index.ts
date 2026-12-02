@@ -1,5 +1,5 @@
 /**
- * What git tracks, read from `.git/index` without the git binary: the files
+ * What git tracks, read directly from `.git/index` for a standalone index: the files
  * that are committed, whatever .gitignore says and whatever folder they sit
  * in. A force-added `.DS_Store` is committed; a `build/` in the index is too.
  *
@@ -7,10 +7,11 @@
  * SHA-256 repositories, and worktrees whose `.git` is a file. Symlinks are
  * kept apart: chous follows one only where it points inside the repository.
  */
+import { execFileSync } from "node:child_process";
 import { statSync } from "node:fs";
 import { homedir } from "node:os";
 import { appendGitIgnoreFile, readBytes, readText } from "../fsutil";
-import { resolve } from "node:path";
+import { resolve, sep } from "node:path";
 
 /** The git directory of `root` when `root` is a repository's top level. */
 function gitDir(root: string): string | undefined {
@@ -33,11 +34,40 @@ function hashSize(dir: string): number {
   }
 }
 
+type Tracked = { files: Set<string>; links: Set<string> };
+
+function addTracked(result: Tracked, mode: number, path: string): void {
+  if (!path || /^\/|(^|\/)\.\.(\/|$)/.test(path)) return;
+  // On POSIX a backslash is an ordinary filename character.
+  if (sep === "\\" && /\\|^[a-z]:/i.test(path)) return;
+  if (mode >>> 12 === 0o10) result.files.add(path);
+  else if (mode >>> 12 === 0o12) result.links.add(path);
+}
+
+/** Git combines the shared index with the split index's replacement and deletion bitmaps. */
+function splitIndex(root: string, dir: string): Tracked | undefined {
+  try {
+    const entries = execFileSync("git", ["--no-optional-locks", "-c", "core.fsmonitor=false",
+      "--git-dir", dir, "--work-tree", root, "ls-files", "--stage", "-z"], {
+      cwd: root, env: { ...process.env, GIT_INDEX_FILE: resolve(dir, "index") },
+      encoding: "utf8", stdio: ["ignore", "pipe", "pipe"], maxBuffer: 256 * 1024 * 1024,
+    });
+    const result: Tracked = { files: new Set(), links: new Set() };
+    for (const entry of entries.split("\0")) {
+      const tab = entry.indexOf("\t");
+      if (tab !== -1) addTracked(result, parseInt(entry.slice(0, 6), 8), entry.slice(tab + 1));
+    }
+    return result;
+  } catch {
+    return undefined;
+  }
+}
+
 /** Regular files git tracks under `root`, relative and posix; undefined when there is no readable index. */
 export const trackedPaths = (root: string) => tracked(root)?.files;
 
 /** What git tracks under `root`: regular files, and symlinks apart (followed only where they point inside it). */
-export function tracked(root: string): { files: Set<string>; links: Set<string> } | undefined {
+export function tracked(root: string): Tracked | undefined {
   const dir = gitDir(root);
   if (!dir) return undefined;
   // Large repositories have indexes of tens of megabytes; the cap only stops a link to a device.
@@ -48,8 +78,7 @@ export function tracked(root: string): { files: Set<string>; links: Set<string> 
   if (version < 2 || version > 4) return undefined;
   const hash = hashSize(dir);
   const fixed = 40 + hash; // ctime, mtime, dev, ino, mode, uid, gid, size, object name
-  const paths = new Set<string>();
-  const links = new Set<string>();
+  const result: Tracked = { files: new Set(), links: new Set() };
   let offset = 12;
   let previous: Buffer = Buffer.alloc(0);
   for (let i = 0; i < count; i++) {
@@ -82,13 +111,16 @@ export function tracked(root: string): { files: Set<string>; links: Set<string> 
       // Entries are padded with NULs to a multiple of 8 bytes.
       offset = start + ((end - start + 8) & ~7);
     }
-    // Regular files, and symlinks apart; not submodules (0o16) or sparse directory entries (0o04).
-    // A path git would never write (absolute, `..`, a backslash) means a hand-made index: dropped.
-    if (/^\/|(^|\/)\.\.(\/|$)|\\/.test(path)) continue;
-    if (mode >>> 12 === 0o10) paths.add(path);
-    else if (mode >>> 12 === 0o12) links.add(path);
+    addTracked(result, mode, path);
   }
-  return { files: paths, links };
+  // Extensions follow all entries and precede the trailing index checksum.
+  while (offset + 8 <= buf.length - hash) {
+    const size = buf.readUInt32BE(offset + 4);
+    if (offset + 8 + size > buf.length - hash) return undefined;
+    if (buf.toString("latin1", offset, offset + 4) === "link") return splitIndex(root, dir);
+    offset += 8 + size;
+  }
+  return result;
 }
 
 /** `excludesFile` in a config file's `[core]` section; the last one wins, as in git. */

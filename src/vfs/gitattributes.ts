@@ -31,7 +31,8 @@ function compile(pattern: string, base: string): ((rel: string) => boolean) | un
   const glob = anchored ? pattern.replace(/^\//, "") : `**/${pattern}`;
   try {
     // Git has no braces or extglobs: `{a,b}` is literal there, and never expands here.
-    const match = picomatch(glob, { dot: true, nobrace: true, noextglob: true });
+    // Paths can contain line breaks. picomatch 4.0.7 needs dotAll for globstars.
+    const match = picomatch(glob, { flags: "s", dot: true, nobrace: true, noextglob: true });
     return base ? (rel) => rel.startsWith(base) && match(rel.slice(base.length)) : match;
   } catch {
     return undefined;

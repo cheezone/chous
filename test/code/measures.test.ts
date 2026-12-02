@@ -1,6 +1,7 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
+import * as fsutil from "../../src/fsutil";
 import { mkdirSync, mkdtempSync, symlinkSync, writeFileSync } from "node:fs";
-import { dirname, join } from "node:path";
+import { basename, dirname, join } from "node:path";
 import { tmpdir } from "node:os";
 import { lintWorkspace } from "../../src/rules/lint";
 
@@ -106,6 +107,24 @@ describe("measures", () => {
         details: { groups: [{ files: ["a/fonts/雅黑.woff", "b/static/雅黑.woff", "c/res/font.woff"], bytes: 8192 }, { files: ["AGENTS.md", "CLAUDE.md"], bytes: 10 }] },
       },
     ]);
+  });
+
+  it("eliminates large files with different prefixes and verifies matching prefixes to the last byte", async () => {
+    const a = Buffer.alloc(1024 * 1024, 1);
+    const b = Buffer.from(a);
+    b[b.length - 1] = 2;
+    const fullHashes = vi.spyOn(fsutil, "hashFile");
+    try {
+      const found = await measures({
+        "one.dat": a, "two.dat": b, "three.ts": a, "unique.dat": Buffer.alloc(a.length, 3),
+      });
+      const copies = found.find((issue) => issue.key === "copies");
+      expect(copies?.details?.groups).toEqual([{ files: ["one.dat", "three.ts"], bytes: a.length }]);
+      // three.ts already has a full hash from measuring source length.
+      expect(fullHashes.mock.calls.map(([path]) => basename(path)).sort()).toEqual(["one.dat", "two.dat"]);
+    } finally {
+      fullHashes.mockRestore();
+    }
   });
 
   it("puts long agent instructions up for review, and smells what GitHub will not take", async () => {

@@ -37,6 +37,26 @@ describe("what git tracks", () => {
     });
   }
 
+  it("reads the shared entries, additions and removals of a split index", async () => {
+    const root = repo({ ".gitignore": "*.log\n", "keep.log": "keep", "removed.log": "gone" }, ["keep.log", "removed.log"]);
+    const git = (...args: string[]) => execFileSync("git", args, { cwd: root });
+    git("update-index", "--split-index");
+    git("rm", "--cached", "removed.log");
+    writeFileSync(join(root, "new.log"), "new");
+    git("add", "-f", "new.log");
+    expect([...(trackedPaths(root) ?? [])].sort()).toEqual([".gitignore", "keep.log", "new.log"]);
+    const findings = (await lintWorkspace({ root })).issues.filter((i) => i.message.key === "issue.leftover.ignoredTracked");
+    expect(findings.map((i) => i.displayPath).sort()).toEqual(["keep.log", "new.log"]);
+  });
+
+  it.skipIf(process.platform === "win32")("keeps a literal backslash in an ignored but tracked POSIX path", async () => {
+    const name = "keep\\this.log";
+    const root = repo({ ".gitignore": "*.log\n", [name]: "keep" }, [name]);
+    expect(trackedPaths(root)?.has(name)).toBe(true);
+    const findings = (await lintWorkspace({ root })).issues.filter((i) => i.message.key === "issue.leftover.ignoredTracked");
+    expect(findings.map((i) => i.displayPath)).toEqual([name]);
+  });
+
   it("reports what is committed although .gitignore ignores it: an ignored directory once, honouring ! exceptions, not empty placeholders", async () => {
     const root = repo(
       { ".gitignore": "dist/\n*.log\n!keep.log\n/*.js\n", "package.json": JSON.stringify({ name: "a", private: true }), "dist/a.js": "a", "dist/b.js": "b", "x.log": "x", "keep.log": "", "fixtures/y.log": "", "src/app.js": "", "models/.gitignore": "*\n", "models/checkpoints/put_here": "" },

@@ -50,6 +50,24 @@ describe("claude hooks", () => {
     expect(payload.hookSpecificOutput.additionalContext).toContain("node-sass");
   });
 
+  it("reuses a wildcard Stop group when switching runners", () => {
+    const dir = mkdtempSync(join(PROJECT_ROOT, "test", "tmp-claude-"));
+    try {
+      const folder = join(dir, ".claude");
+      mkdirSync(folder);
+      const path = join(folder, "settings.json");
+      writeFileSync(path, JSON.stringify({ hooks: { Stop: [
+        { matcher: "*", hooks: [{ type: "command", command: "bunx chous claude stop -l auto" }] },
+      ] } }));
+      expect(runCli(["claude", "install"], dir).code).toBe(0);
+      expect(JSON.parse(readFileSync(path, "utf8")).hooks.Stop).toEqual([
+        { matcher: "*", hooks: [{ type: "command", command: "npx chous claude stop -l auto" }] },
+      ]);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
   it("merges into an existing settings file and stays idempotent", () => {
     const dir = mkdtempSync(join(PROJECT_ROOT, "test", "tmp-claude-"));
     try {

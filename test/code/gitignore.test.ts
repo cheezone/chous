@@ -1,4 +1,9 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
+import fs from "node:fs";
+import { syncBuiltinESMExports } from "node:module";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { buildWorkspaceSnapshot } from "../../src/vfs/snapshot";
 import ignore from "ignore";
 import { gitignoreMatcher } from "../../src/vfs/gitignore";
 
@@ -52,6 +57,32 @@ describe("gitignore matcher", () => {
           }
         }
       }
+    }
+  });
+
+  it("skips excluded directory reads and follows exceptions in nested ignore files", async () => {
+    const root = fs.mkdtempSync(join(tmpdir(), "chous-prune-"));
+    const reads = vi.spyOn(fs, "readdirSync");
+    syncBuiltinESMExports();
+    try {
+      fs.writeFileSync(join(root, ".gitignore"), "dist/\noutput/\n");
+      for (const path of ["dist", "src/dist", "src/output", "src/keep"]) {
+        fs.mkdirSync(join(root, path), { recursive: true });
+        fs.writeFileSync(join(root, path, "data.txt"), "data");
+      }
+      fs.writeFileSync(join(root, "src/.gitignore"), "!output/\ndist/\n");
+      const snapshot = await buildWorkspaceSnapshot({ root });
+      const visited = reads.mock.calls.map(([dir]) => dir);
+      expect(visited).toContain(join(root, "src/output"));
+      expect(visited).not.toContain(join(root, "dist"));
+      expect(visited).not.toContain(join(root, "src/dist"));
+      expect(snapshot.exists("src/output/data.txt")).toBe(true);
+      expect(snapshot.exists("src/keep/data.txt")).toBe(true);
+      expect(snapshot.exists("src/dist/data.txt")).toBe(false);
+    } finally {
+      reads.mockRestore();
+      syncBuiltinESMExports();
+      fs.rmSync(root, { recursive: true, force: true });
     }
   });
 

@@ -1,7 +1,8 @@
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { mkdirSync, writeFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { APP_NAME } from "../constants";
 import { checkWorkspaces } from "./core";
+import { hookList, readHookSettings, upsertHook } from "./settings";
 
 export type ClaudeHookSubcommand = "after-edit" | "stop" | "install";
 
@@ -14,20 +15,6 @@ type ClaudeSettings = {
 
 const POST_TOOL_MATCHER = "Write|Edit|MultiEdit";
 
-function isChousCommand(command: string | undefined, subcommand: string): boolean {
-  return Boolean(command && command.includes(`${APP_NAME} claude ${subcommand}`));
-}
-
-function readSettings(path: string): ClaudeSettings {
-  if (!existsSync(path)) return {};
-  try {
-    const parsed = JSON.parse(readFileSync(path, "utf8")) as ClaudeSettings;
-    return parsed && typeof parsed === "object" ? parsed : {};
-  } catch {
-    return {};
-  }
-}
-
 /**
  * Merge chous hooks into `.claude/settings.json` without dropping existing hooks.
  * Running it again updates the command in place instead of appending a duplicate.
@@ -35,27 +22,22 @@ function readSettings(path: string): ClaudeSettings {
 export function installClaudeHooks(cwd: string, runner: "bunx" | "npx"): { code: number; installed: boolean } {
   const claudeDir = resolve(cwd, ".claude");
   const settingsPath = resolve(claudeDir, "settings.json");
-  try {
-    if (!existsSync(claudeDir)) mkdirSync(claudeDir, { recursive: true });
-  } catch {
-    return { code: 1, installed: false };
-  }
-
-  const settings = readSettings(settingsPath);
+  const settings = readHookSettings(settingsPath) as ClaudeSettings | undefined;
+  if (!settings) return { code: 1, installed: false };
   const hooks = { ...settings.hooks };
-  const afterCommand = `${runner} ${APP_NAME} claude after-edit -l auto`;
-  const stopCommand = `${runner} ${APP_NAME} claude stop -l auto`;
-
-  const postTool = Array.isArray(hooks.PostToolUse) ? [...hooks.PostToolUse] : [];
-  const stop = Array.isArray(hooks.Stop) ? [...hooks.Stop] : [];
-
-  const already = hasCommand(postTool, "after-edit", afterCommand) && hasCommand(stop, "stop", stopCommand);
-  if (already) return { code: 0, installed: false };
-
-  hooks.PostToolUse = upsertGroup(postTool, POST_TOOL_MATCHER, "after-edit", { type: "command", command: afterCommand });
-  hooks.Stop = upsertGroup(stripMatcher(stop, "stop"), undefined, "stop", { type: "command", command: stopCommand });
+  for (const groups of [hooks.PostToolUse, hooks.Stop]) {
+    if (!hookList(groups) || groups?.some((group) => !Array.isArray(group.hooks) || !hookList(group.hooks))) {
+      return { code: 1, installed: false };
+    }
+  }
+  const postTool = hooks.PostToolUse ?? [];
+  const stop = hooks.Stop ?? [];
+  hooks.PostToolUse = upsertGroup(postTool, POST_TOOL_MATCHER, runner, "after-edit");
+  hooks.Stop = upsertGroup(stop, undefined, runner, "stop");
+  if (hooks.PostToolUse === postTool && hooks.Stop === stop) return { code: 0, installed: false };
 
   try {
+    mkdirSync(claudeDir, { recursive: true });
     writeFileSync(settingsPath, JSON.stringify({ ...settings, hooks }, null, 2) + "\n", "utf8");
     return { code: 0, installed: true };
   } catch {
@@ -63,41 +45,20 @@ export function installClaudeHooks(cwd: string, runner: "bunx" | "npx"): { code:
   }
 }
 
-function hasCommand(groups: ClaudeHookGroup[], subcommand: string, expected: string): boolean {
-  return groups.some((group) =>
-    (group.hooks ?? []).some((hook) => hook.command === expected && isChousCommand(hook.command, subcommand)),
-  );
-}
-
-function stripMatcher(groups: ClaudeHookGroup[], subcommand: string): ClaudeHookGroup[] {
-  return groups
-    .map((group) => ({
-      ...group,
-      hooks: (group.hooks ?? []).filter((hook) => !isChousCommand(hook.command, subcommand)),
-    }))
-    .filter((group) => (group.hooks ?? []).length > 0 || group.matcher);
-}
-
 function upsertGroup(
   groups: ClaudeHookGroup[],
   matcher: string | undefined,
+  runner: "bunx" | "npx",
   subcommand: string,
-  command: ClaudeHookCommand,
 ): ClaudeHookGroup[] {
-  const cleaned = groups
-    .map((group) => ({
-      ...group,
-      hooks: (group.hooks ?? []).filter((hook) => !isChousCommand(hook.command, subcommand)),
-    }))
-    .filter((group) => (group.hooks ?? []).length > 0);
-
-  const index = cleaned.findIndex((group) => (matcher ? group.matcher === matcher : !group.matcher));
-  if (index >= 0) {
-    const current = cleaned[index]!;
-    cleaned[index] = { ...current, hooks: [...(current.hooks ?? []), command] };
-    return cleaned;
-  }
-  return [...cleaned, matcher ? { matcher, hooks: [command] } : { hooks: [command] }];
+  const suffix = ` ${APP_NAME} claude ${subcommand} -l auto`;
+  const command = { type: "command", command: runner + suffix };
+  const previous = (runner === "npx" ? "bunx" : "npx") + suffix;
+  const candidates = groups.filter((group) => matcher ? group.matcher === matcher : !group.matcher || group.matcher === "*");
+  if (candidates.some((g) => g.hooks?.some((hook) => hook.command === command.command))) return groups;
+  const group = candidates.find((g) => g.hooks?.some((hook) => hook.command === previous)) ?? candidates[0];
+  if (!group) return [...groups, { ...(matcher && { matcher }), hooks: [command] }];
+  return groups.map((g) => g === group ? { ...g, hooks: upsertHook(g.hooks ?? [], command, previous) } : g);
 }
 
 export async function handleClaudeHook(opts: {

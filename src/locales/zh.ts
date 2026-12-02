@@ -24,6 +24,7 @@ export default {
       helpHint: "显示帮助",
     },
     error: {
+      hookSettings: "安装钩子失败，请检查 {{path}} 的 JSON、钩子结构和读写权限。",
       missingLangValue: "缺少 --lang 参数值（仅支持：{{supported}}）",
       unsupportedLang: "不支持的语言：{{code}}（仅支持：{{supported}}）",
       unknownArg: "未知参数：{{arg}}",
