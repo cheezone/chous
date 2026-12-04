@@ -33,7 +33,11 @@ describe("cli", () => {
       writeFileSync(join(root, folder, name), content);
     };
     const check = (arg: string, cwd = root) => runCli([arg, "--json", "-l", "en"], cwd);
-    const paths = (result: ReturnType<typeof runCli>) => (JSON.parse(result.stdout).findings as { path: string }[]).map((finding) => finding.path).sort();
+    const paths = (result: ReturnType<typeof runCli>) => {
+      expect([0, 1], result.stderr).toContain(result.code);
+      expect(result.stderr).toBe("");
+      return (JSON.parse(result.stdout).findings as { path: string }[]).map((finding) => finding.path).sort();
+    };
     try {
       git("init", "-q", "-b", "main");
       write(".", ".gitignore", "ignored/\n/git.exe\n");
@@ -65,8 +69,12 @@ describe("cli", () => {
       // Path selection should work even when the configured filter is unavailable.
       git("config", "filter.chous-test.process", "chous-test-filter-unavailable");
       git("config", "filter.chous-test.required", "true");
-      if (process.platform === "win32") write(".", "git.exe", "not Git");
-      expect(paths(check("--changed"))).toEqual(["clean/.DS_Store", "untracked/.DS_Store", "with space [1]/.DS_Store"]);
+      const expected = ["clean/.DS_Store", "untracked/.DS_Store", "with space [1]/.DS_Store"];
+      expect(paths(check("--changed"))).toEqual(expected);
+      if (process.platform === "win32") {
+        write(".", "git.exe", "not Git");
+        expect(paths(check("--changed"))).toEqual(expected);
+      }
       expect(paths(check("--changed=HEAD"))).toEqual(["clean/.DS_Store", "untracked/.DS_Store"]);
       expect(paths(check("--changed", join(root, "with space [1]")))).toEqual(["with space [1]/.DS_Store"]);
       expect(check("--changed=missing").code).toBe(2);
