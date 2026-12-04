@@ -1,6 +1,6 @@
 {
   "name": "chous",
-  "version": "0.3.1",
+  "version": "0.4.0",
   "module": "dist/index.mjs",
   "type": "module",
   "private": false,
