@@ -43,18 +43,15 @@ npx chous
 Modernity 3
 
   × Node 16 reached end of life on 2023-09-11
-   ╭─[.nvmrc]
-   ╰────
+   ╰─[.nvmrc]
   help: a supported LTS release
 
   × request 2.88.2, deprecated by its authors on npm
     “request has been deprecated, see https://github.com/request/request/issues/3142”
-   ╭─[package.json]
-   ╰────
+   ╰─[package.json]
 
   × Vue 2 reached end of life on 2023-12-31
-   ╭─[package.json]
-   ╰────
+   ╰─[package.json]
   help: Vue 3
 
 Order 3
@@ -64,45 +61,38 @@ Order 3
    ╭─[ARCHITECTURE.md]
    ├─[DEPLOYMENT.md]
    ├─[FIXES_SUMMARY.md]
-   ├─[IMPLEMENTATION_COMPLETE.md]
-   ╰────
+   ╰─[IMPLEMENTATION_COMPLETE.md]
   help: keep at most 3, move the rest into docs/
 
   × same name as README.md except for case
     macOS and Windows keep only one of them on checkout
-   ╭─[Readme.md]
-   ╰────
+   ╰─[Readme.md]
   help: keep one name
 
   × mixed naming styles
     camelCase ×1 + kebab-case ×1 (asyncData.ts, lazy-hydration.ts)
-   ╭─[src/composables/]
-   ╰────
+   ╰─[src/composables/]
   help: one directory, one way of naming
 
 Cleanliness 2
 
   × OS junk
-   ╭─[.DS_Store]
-   ╰────
+   ╰─[.DS_Store]
   help: delete it and gitignore it
 
   × committed although .gitignore ignores it
-   ╭─[dist/]  3 files
-   ╰────
+   ╰─[dist/]  3 files
   help: untrack it with `git rm --cached`, or unignore it with a `!` pattern
 
 To review 2  chous knows the fact, not the purpose. You or your agent decide.
 
   ⚠ 2 source files over 1000 lines or 100 KiB
    ╭─[src/api.ts]    6763 lines · 132 KiB
-   ├─[src/board.ts]  1840 lines · 36 KiB
-   ╰────
+   ╰─[src/board.ts]  1840 lines · 36 KiB
   help: whether one holds too many jobs is for you or your agent to judge; never split mechanically
 
   ⚠ a compiled executable or library
-   ╭─[bin/server]
-   ╰────
+   ╰─[bin/server]
   help: if this project builds it, put it in releases; if a build reads it, keep it
 
 Smells: 8 · to review: 2
@@ -158,7 +148,11 @@ npx chous manifesto       # print the manifesto, for an agent to read before rev
 npx chous claude install  # run chous in Claude Code hooks
 npx chous cursor install  # run chous in Cursor hooks
 npx chous scan .          # find git repos below a directory and lint each
+npx chous --changed       # scope the scan to changes since the merge base with origin/HEAD
+npx chous --changed=HEAD  # scope it to local working-tree changes
 ```
+
+`--changed=<ref>` accepts a local Git ref or commit. It includes visible untracked files and uses the existing path-scoped scan, which can report existing findings in the affected area. Git history must be available locally.
 
 Output is in English or Chinese (`-l en` / `-l zh`; default follows the system).
 

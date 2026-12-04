@@ -142,7 +142,7 @@ export function renderReport(
   const code = (s: string, base: (x: string) => string, span: (x: string) => string = c.bold) =>
     c.enabled ? s.split(/`([^`]+)`/).map((part, i) => (i % 2 ? span(part) : base(part))).join("") : s;
   const plain = (x: string) => x;
-  // After oxlint: the headline in the verdict's color, the places in a frame, then `help:`.
+  // After oxlint: the headline in the verdict's color, then paths and advice.
   const block = (issues: Issue[], smell: boolean) => {
     const tone = smell ? c.smell : c.review;
     for (const { subject, action, members } of entries(issues)) {
@@ -150,7 +150,10 @@ export function renderReport(
       // rule appended is dropped; a file really named `asset (git)` keeps its name.
       const where = ({ issue, message }: Member) => {
         const { displayPath: path, label } = issue;
-        return label !== undefined && path.endsWith(` (${label})`) && message.includes(label) ? path.slice(0, -label.length - 3) : path;
+        if (label === undefined || !path.endsWith(` (${label})`)) return path;
+        // Dependency labels escape the slash in scoped names for display paths.
+        const repeated = message.includes(label) || message.includes(label.replaceAll("∕", "/"));
+        return repeated ? path.slice(0, -label.length - 3) : path;
       };
       // One detail for all is said once; details that differ go beside their own place.
       const detail = members.every((m) => m.detail === members[0]!.detail) ? members[0]!.detail : undefined;
@@ -178,23 +181,29 @@ export function renderReport(
         // Notes in one column, when the paths leave room for it.
         const pad = Math.max(...shown.map((r) => columns(visible(r.text))));
         const aligned = pad + 30 <= width;
+        const remaining = rows.length - shown.length;
         shown.forEach((r, i) => {
           const text = visible(r.text);
-          const lead = i === 0 ? "╭─" : "├─";
+          const last = i === shown.length - 1 && remaining === 0;
+          const lead = last ? "╰─" : i === 0 ? "╭─" : "├─";
           if (r.children) {
             lines.push(`   ${lead}[${c.label(text)}]`);
             // A file copied hundreds of times is still one set: a few of its copies, then how many more.
             const copies = verbose ? r.children : r.children.slice(0, ITEMS_SHOWN);
-            for (const child of copies) lines.push(`   │   ${c.link(visible(child))}`);
-            if (r.children.length > copies.length) lines.push(`   │   ${code(t("report.more", { count: r.children.length - copies.length }), c.dim)}`);
+            const indent = last ? "       " : "   │   ";
+            for (const child of copies) lines.push(`${indent}${c.link(visible(child))}`);
+            if (r.children.length > copies.length) lines.push(`${indent}${code(t("report.more", { count: r.children.length - copies.length }), c.dim)}`);
           } else {
             lines.push(`   ${lead}[${c.link(text)}]${r.note ? `${aligned ? " ".repeat(pad - columns(text) + 2) : "  "}${c.label(r.note)}` : ""}`);
           }
         });
-        if (rows.length > shown.length) lines.push(`   │ ${code(t("report.more", { count: rows.length - shown.length }), c.dim)}`);
-        lines.push("   ╰────");
+        if (remaining) lines.push(`   ╰─${code(t("report.more", { count: remaining }), c.dim)}`);
       }
-      if (action) lines.push(...wrap(action, width - 8, 0).map((l, i) => `  ${i ? "      " : c.help("help: ")}${code(l, plain)}`));
+      if (action) {
+        const label = t("report.advice");
+        const labelWidth = columns(label);
+        lines.push(...wrap(action, width - 2 - labelWidth, 0).map((l, i) => `  ${i ? " ".repeat(labelWidth) : c.help(label)}${code(l, plain)}`));
+      }
       if (verbose) {
         const nested = Object.values(members[0]!.issue.message.params ?? {}).map((v) => (typeof v === "object" ? v.t : undefined));
         for (const { url } of sourcesFor([members[0]!.issue.reason, members[0]!.issue.message.key, ...nested])) lines.push(c.dim(`  ${t("report.source", { url })}`));

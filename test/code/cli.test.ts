@@ -20,6 +20,61 @@ function runCli(args: string[], cwd = PASS_JS) {
 }
 
 describe("cli", () => {
+  it("scopes --changed to the Git merge base and working-tree paths", () => {
+    const root = mkdtempSync(join(tmpdir(), "chous-changed-"));
+    const git = (...args: string[]) => {
+      const result = spawnSync("git", ["-c", "user.name=Test", "-c", "user.email=test@example.com", ...args], { cwd: root, encoding: "utf8" });
+      expect(result.status, result.stderr).toBe(0);
+      return result.stdout.trim();
+    };
+    const junk = "\0\0\0\u0001Bud1";
+    const write = (folder: string, name: string, content: string) => {
+      mkdirSync(join(root, folder), { recursive: true });
+      writeFileSync(join(root, folder, name), content);
+    };
+    const check = (arg: string, cwd = root) => runCli([arg, "--json", "-l", "en"], cwd);
+    const paths = (result: ReturnType<typeof runCli>) => (JSON.parse(result.stdout).findings as { path: string }[]).map((finding) => finding.path).sort();
+    try {
+      git("init", "-q", "-b", "main");
+      write(".", ".gitignore", "ignored/\n/git.exe\n");
+      write(".", ".gitattributes", "clean/.DS_Store filter=chous-test\n");
+      write("old", ".DS_Store", junk);
+      write("clean", ".DS_Store", "ordinary file");
+      write("with space [1]", "note.txt", "before");
+      git("add", ".");
+      git("commit", "-qm", "Base");
+      const base = git("rev-parse", "HEAD");
+      expect(paths(check("--changed=HEAD"))).toEqual([]);
+      expect(check("--changed").stderr).toContain("origin/HEAD");
+
+      git("switch", "-qc", "feature");
+      write("with space [1]", ".DS_Store", junk);
+      git("add", ".");
+      git("commit", "-qm", "Feature");
+      git("switch", "-q", "main");
+      git("symbolic-ref", "refs/remotes/origin/HEAD", "refs/remotes/origin/main");
+      write("old", "note.txt", "change only on the target branch");
+      git("add", "old/note.txt");
+      git("commit", "-qm", "Target branch");
+      git("update-ref", "refs/remotes/origin/main", git("rev-parse", "HEAD"));
+      git("switch", "-q", "feature");
+      expect(git("merge-base", "HEAD", "origin/HEAD")).toBe(base);
+      write("clean", ".DS_Store", junk);
+      write("untracked", ".DS_Store", junk);
+      write("ignored", ".DS_Store", junk);
+      // Path selection should work even when the configured filter is unavailable.
+      git("config", "filter.chous-test.process", "chous-test-filter-unavailable");
+      git("config", "filter.chous-test.required", "true");
+      if (process.platform === "win32") write(".", "git.exe", "not Git");
+      expect(paths(check("--changed"))).toEqual(["clean/.DS_Store", "untracked/.DS_Store", "with space [1]/.DS_Store"]);
+      expect(paths(check("--changed=HEAD"))).toEqual(["clean/.DS_Store", "untracked/.DS_Store"]);
+      expect(paths(check("--changed", join(root, "with space [1]")))).toEqual(["with space [1]/.DS_Store"]);
+      expect(check("--changed=missing").code).toBe(2);
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+
   it("lints the current directory with no config", () => {
     const r = runCli(["-l", "en"]);
     expect(r.code).toBe(0);
@@ -36,7 +91,8 @@ describe("cli", () => {
     const zh = runCli(["-l", "zh", "-v"], garbage).stdout;
     const en = runCli(["-l", "en", "-v"], garbage).stdout;
     // Headline, then the reason, then the places, then what to do.
-    expect(zh).toMatch(/× moment\n {4}维护者称它为处于维护模式的遗留项目。\n[\s\S]*?\n {2}help: dayjs \/ date-fns \/ Temporal\n/);
+    expect(zh).toMatch(/× moment\n {4}维护者称它为处于维护模式的遗留项目。\n[\s\S]*?\n {2}建议：dayjs \/ date-fns \/ Temporal\n/);
+    expect(zh).toContain("  参考：https://momentjs.com/docs/#/-project-status/");
     expect(en).toMatch(/× moment\n {4}Its maintainers call it a legacy project in maintenance mode\.\n[\s\S]*?\n {2}help: dayjs \/ date-fns \/ Temporal\n/);
   });
 
@@ -48,6 +104,22 @@ describe("cli", () => {
     expect(report.counts.smells).toBeGreaterThan(0);
     const node = report.findings.find((f: { path: string }) => f.path === ".nvmrc (Node 16)");
     expect(node).toMatchObject({ verdict: "smell", value: "modernity", key: "issue.lifecycle.ended", sources: ["https://github.com/nodejs/Release/blob/main/schedule.json"] });
+  });
+
+  it("shows a scoped deprecated dependency's name once in the text report", () => {
+    const root = mkdtempSync(join(tmpdir(), "chous-scoped-dep-"));
+    const dependencies = { "@msgpack/msgpack": "3.0.0-beta2" };
+    try {
+      writeFileSync(join(root, "package.json"), JSON.stringify({ dependencies }));
+      writeFileSync(join(root, "package-lock.json"), JSON.stringify({
+        lockfileVersion: 3,
+        packages: { "": { dependencies }, "node_modules/@msgpack/msgpack": { version: "3.0.0-beta2", deprecated: "too old" } },
+      }));
+      const { stdout } = runCli(["-l", "zh"], root);
+      expect(stdout).toMatch(/× @msgpack\/msgpack 3\.0\.0-beta2[^\n]*\n[^\n]*too old[^\n]*\n {3}╰─\[package\.json\]\n/);
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
   });
 
   it("only ships English and Chinese", () => {
@@ -169,7 +241,7 @@ describe("a folder of repositories", () => {
     expect(paths).toEqual(["api/.nvmrc (Node 16)", "api/build/", "web/.nvmrc (Node 16)", "web/build/"]);
     const text = runCli(["-l", "en", "--no-color"], dir).stdout;
     expect(text.match(/× Node 16/g)).toHaveLength(1);
-    expect(text).toContain("├─[web/.nvmrc]");
+    expect(text).toContain("╭─[api/.nvmrc]\n   ╰─[web/.nvmrc]\n  help:");
   });
 
   it("checks the folder's own files too, and follows no link to a repository", async () => {

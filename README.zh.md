@@ -43,19 +43,16 @@ npx chous
 现代 3
 
   × Node 16 已于 2023-09-11 停止维护
-   ╭─[.nvmrc]
-   ╰────
-  help: 仍在维护的 LTS 版本
+   ╰─[.nvmrc]
+  建议：仍在维护的 LTS 版本
 
   × request 2.88.2，作者已在 npm 上宣布废弃
     「request has been deprecated, see https://github.com/request/request/issues/3142」
-   ╭─[package.json]
-   ╰────
+   ╰─[package.json]
 
   × Vue 2 已于 2023-12-31 停止维护
-   ╭─[package.json]
-   ╰────
-  help: Vue 3
+   ╰─[package.json]
+  建议：Vue 3
 
 秩序 3
 
@@ -64,46 +61,39 @@ npx chous
    ╭─[ARCHITECTURE.md]
    ├─[DEPLOYMENT.md]
    ├─[FIXES_SUMMARY.md]
-   ├─[IMPLEMENTATION_COMPLETE.md]
-   ╰────
-  help: 最多留 3 份，其余移进 docs/
+   ╰─[IMPLEMENTATION_COMPLETE.md]
+  建议：最多留 3 份，其余移进 docs/
 
   × 和 README.md 只差大小写
     在 macOS 和 Windows 上检出时只会留下一个
-   ╭─[Readme.md]
-   ╰────
-  help: 只留一个名字
+   ╰─[Readme.md]
+  建议：只留一个名字
 
   × 命名风格混用
     camelCase ×1 + kebab-case ×1（asyncData.ts, lazy-hydration.ts）
-   ╭─[src/composables/]
-   ╰────
-  help: 同一个目录只用一种起名方式
+   ╰─[src/composables/]
+  建议：同一个目录只用一种起名方式
 
 洁净 2
 
   × 系统垃圾文件
-   ╭─[.DS_Store]
-   ╰────
-  help: 删掉并加进 .gitignore
+   ╰─[.DS_Store]
+  建议：删掉并加进 .gitignore
 
   × .gitignore 忽略了它，却仍被提交
-   ╭─[dist/]  3 个文件
-   ╰────
-  help: 用 `git rm --cached` 取消跟踪，或者用 `!` 规则写明例外
+   ╰─[dist/]  3 个文件
+  建议：用 `git rm --cached` 取消跟踪，或者用 `!` 规则写明例外
 
 待审视 2  chous 知道事实，不知道用途。由你或你的 agent 判断。
 
   ⚠ 2 个源文件超过 1000 行或 100 KiB
    ╭─[src/api.ts]    6763 行 · 132 KiB
-   ├─[src/board.ts]  1840 行 · 36 KiB
-   ╰────
-  help: 是否承担了太多职责，由你或你的 agent 判断；不要机械拆分
+   ╰─[src/board.ts]  1840 行 · 36 KiB
+  建议：是否承担了太多职责，由你或你的 agent 判断；不要机械拆分
 
   ⚠ 编译好的可执行文件或库
-   ╭─[bin/server]
-   ╰────
-  help: 如果是本项目构建出来的，放到 Releases；如果是构建要读取的输入，就留着
+   ╰─[bin/server]
+  建议：如果是本项目构建出来的，放到 Releases；如果是构建要读取的输入，就留着
 
 臭味 8 处 · 待审视 2 处
 只看品味：不检查正确性、安全和测试。
@@ -158,7 +148,11 @@ npx chous manifesto       # 输出品味宣言，给 agent 读完再审视整个
 npx chous claude install  # 在 Claude Code hooks 里运行 chous
 npx chous cursor install  # 在 Cursor hooks 里运行 chous
 npx chous scan .          # 找出目录下的 git 仓库，逐个检查
+npx chous --changed       # 按与 origin/HEAD 的共同祖先以来的改动限定范围
+npx chous --changed=HEAD  # 按本地工作树改动限定范围
 ```
+
+`--changed=<ref>` 接受本地 Git 引用或提交哈希。可见的未跟踪文件也计入改动。检查沿用按路径限定范围的逻辑，因此也会报告受影响范围里的旧问题。所需 Git 历史须已在本地。
 
 输出支持英文和中文（`-l en` / `-l zh`，默认跟随系统）。
 

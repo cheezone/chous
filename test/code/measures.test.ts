@@ -70,7 +70,7 @@ describe("measures", () => {
     const { createColorizer } = await import("../../src/color");
     const text = renderReport(result, { verbose: false, color: createColorizer({ enabled: false }), t: getT("en").t, width: 120 });
     expect(text.split("\n").filter((l) => /^   [╭├]─\[src\/m\d\.ts\]/.test(l))).toHaveLength(5);
-    expect(text).toContain("… and 3 more (`chous --json` lists all)");
+    expect(text).toContain("╰─… and 3 more (`chous --json` lists all)");
   });
 
   it("finds directories laid out flat, and a crowded root", async () => {
@@ -184,9 +184,10 @@ describe("what an agent is told", () => {
     const { getT } = await import("../../src/i18n");
     const { createColorizer } = await import("../../src/color");
     const render = (verbose: boolean) => renderReport(result, { verbose, color: createColorizer({ enabled: false }), t: getT("en").t, width: 120 });
-    expect(render(false).split("\n").filter((l) => /^ {3}│ {3}assets\/c\d\.svg$/.test(l))).toHaveLength(5);
-    expect(render(false)).toContain("│   … and 3 more");
-    expect(render(true).split("\n").filter((l) => /^ {3}│ {3}assets\/c\d\.svg$/.test(l))).toHaveLength(8);
+    expect(render(false)).toContain("╰─[8 × 5 KiB]\n       assets/c0.svg");
+    expect(render(false).split("\n").filter((l) => /^ {7}assets\/c\d\.svg$/.test(l))).toHaveLength(5);
+    expect(render(false)).toContain("       … and 3 more");
+    expect(render(true).split("\n").filter((l) => /^ {7}assets\/c\d\.svg$/.test(l))).toHaveLength(8);
   });
 
   it("shows a real name with brackets whole: only a label the rule appended is left out", async () => {
@@ -202,7 +203,7 @@ describe("what an agent is told", () => {
     const { getT } = await import("../../src/i18n");
     const { createColorizer } = await import("../../src/color");
     const text = renderReport(result, { verbose: false, color: createColorizer({ enabled: false }), t: getT("en").t, width: 120 });
-    expect(text).toContain("╭─[asset (git)]");
+    expect(text).toContain("╰─[asset (git)]");
   });
 
   it("reports the same headline once, each place with its own detail", async () => {
@@ -218,7 +219,7 @@ describe("what an agent is told", () => {
     const text = renderReport(result, { verbose: false, color: createColorizer({ enabled: false }), t: getT("en").t, width: 120 });
     expect(text.match(/× /g)).toHaveLength(1);
     expect(text).toMatch(/╭─\[a\/\]\s+kebab-case ×2 \+ camelCase ×1/);
-    expect(text).toMatch(/├─\[b\/\]\s+camelCase ×1 \+ kebab-case ×1/);
+    expect(text).toMatch(/╰─\[b\/\]\s+camelCase ×1 \+ kebab-case ×1/);
   });
 });
 

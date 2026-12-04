@@ -13,6 +13,7 @@ import { createColorizer } from "./color";
 import { getT, isLocale, locales, type MessageKey, type TFunction } from "./i18n";
 import { detectSystemLang } from "./runtime";
 import { APP_NAME } from "./constants";
+import { gitChanges } from "./vfs/git-changes";
 
 const packageJson = JSON.parse(
   readFileSync(resolve(dirname(fileURLToPath(import.meta.url)), "../package.json"), "utf8"),
@@ -31,6 +32,7 @@ type CliOptions = {
   help: boolean;
   /** File paths from lint-staged or similar tools. */
   filePaths?: string[];
+  changed?: string | true;
   json?: boolean;
   scanDir?: string;
   /** `scan`: check every repository below, one report. */
@@ -76,7 +78,11 @@ function parseArgs(argv: string[], t: TFunction): CliOptions {
         i++;
       }
     } else if (a === "manifesto") opts.command = "manifesto";
-    else if (a === "--json") opts.json = true;
+    else if (a === "--changed") opts.changed = true;
+    else if (a.startsWith("--changed=")) {
+      opts.changed = a.slice("--changed=".length);
+      if (!opts.changed) throw new Error(t("cli.error.changedBase"));
+    } else if (a === "--json") opts.json = true;
     else if (a === "--help" || a === "-h") opts.help = true;
     else if (a === "--verbose" || a === "-v") opts.verbose = true;
     else if (a === "--no-color") opts.color = false;
@@ -96,6 +102,7 @@ function parseArgs(argv: string[], t: TFunction): CliOptions {
   }
 
   if (filePaths.length > 0) opts.filePaths = filePaths;
+  if (opts.changed && (opts.command !== "lint" || opts.filePaths)) throw new Error(t("cli.error.changedScope"));
   return opts;
 }
 
@@ -117,6 +124,7 @@ function printHelp(t: TFunction): void {
     row("-v, --verbose", "cli.help.verboseHint"),
     row("-l, --lang <code>", "cli.help.langHint"),
     row("--json", "cli.help.jsonHint"),
+    row("--changed[=<ref>]", "cli.help.changedHint"),
     row("--no-color", "cli.help.noColorHint"),
     row("-h, --help", "cli.help.helpHint"),
     "",
@@ -205,22 +213,29 @@ async function handleCursorHook(subcommand: "after-edit" | "stop", opts: CliOpti
 }
 
 /** Directories touched by the given files, so lint-staged runs only scan what changed. */
-function relevantDirsFor(cwd: string, filePaths: string[]): Set<string> {
+function relevantDirsFor(cwd: string, filePaths: string[], topLevelOnly = false): Set<string> {
   const dirs = new Set<string>(["."]);
   for (const filePath of filePaths) {
     const parts = relative(cwd, resolve(cwd, filePath)).split(sep).filter(Boolean);
-    for (let i = 1; i <= parts.length; i++) dirs.add(parts.slice(0, i).join("/"));
+    // The scoped walker recursively reads each selected directory. For Git's
+    // path list, one scope per top-level entry covers every selected descendant.
+    const depth = topLevelOnly ? Math.min(1, parts.length) : parts.length;
+    for (let i = 1; i <= depth; i++) dirs.add(parts.slice(0, i).join("/"));
   }
   return dirs;
 }
 
 async function runLint(opts: CliOptions, t: TFunction): Promise<number> {
-  const relevantDirs = opts.filePaths?.length ? relevantDirsFor(opts.cwd, opts.filePaths) : undefined;
+  const changed = opts.changed && gitChanges(opts.cwd, opts.changed, t);
+  const paths = changed ? changed.paths.map((path) => resolve(opts.cwd, path)) : opts.filePaths;
+  const root = changed ? changed.root : opts.cwd;
+  const relevantDirs = paths?.length ? relevantDirsFor(root, paths, Boolean(changed)) : undefined;
   // A folder of repositories: each is checked as git sees it, with its own index and ignore rules.
   // `scan` asks for every repository below, even inside one.
-  const below = relevantDirs ? undefined : opts.scanAll ? findGitRepos(opts.cwd).filter((r) => r !== resolve(opts.cwd)) : reposBelow(opts.cwd);
+  const below = changed || relevantDirs ? undefined : opts.scanAll ? findGitRepos(opts.cwd).filter((r) => r !== resolve(opts.cwd)) : reposBelow(opts.cwd);
   const repos = below?.length ? below : undefined;
-  const result = repos ? await lintRepos(opts.cwd, repos) : await lintWorkspace({ root: opts.cwd, relevantDirs });
+  const result = changed && !changed.paths.length ? { root, tastes: [], issues: [], fileCount: 0, duration: 0 }
+    : repos ? await lintRepos(opts.cwd, repos) : await lintWorkspace({ root, relevantDirs });
 
   if (opts.json) {
     console.log(JSON.stringify(reportToJSON(result, t, VERSION), null, 2));

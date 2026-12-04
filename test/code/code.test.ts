@@ -51,7 +51,7 @@ function smells(stdout: string): Array<[string, string]> {
   for (const line of stdout.split("\n")) {
     if (/^  [×⚠] /.test(line)) what = line.startsWith("  ×") ? line.slice(4).trim() : undefined;
     else if (what !== undefined) {
-      const m = /^   [╭├]─\[(.+?)\](?: {2,}.*)?$/.exec(line);
+      const m = /^   [╭├╰]─\[(.+?)\](?: {2,}.*)?$/.exec(line);
       if (m) out.push([what, m[1]!]);
     }
     if (!line.startsWith(" ") && line) what = undefined;
