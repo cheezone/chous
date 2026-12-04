@@ -43,13 +43,14 @@ describe("cli", () => {
       write(".", ".gitignore", "ignored/\n/git.exe\n");
       write(".", ".gitattributes", "clean/.DS_Store filter=chous-test\n");
       write("old", ".DS_Store", junk);
+      write("old", "note.txt", "before");
       write("clean", ".DS_Store", "ordinary file");
       write("with space [1]", "note.txt", "before");
       git("add", ".");
       git("commit", "-qm", "Base");
       const base = git("rev-parse", "HEAD");
       expect(paths(check("--changed=HEAD"))).toEqual([]);
-      expect(check("--changed").stderr).toContain("origin/HEAD");
+      expect(paths(check("--changed"))).toEqual([]);
 
       git("switch", "-qc", "feature");
       write("with space [1]", ".DS_Store", junk);
@@ -71,6 +72,7 @@ describe("cli", () => {
       git("config", "filter.chous-test.required", "true");
       const expected = ["clean/.DS_Store", "untracked/.DS_Store", "with space [1]/.DS_Store"];
       expect(paths(check("--changed"))).toEqual(expected);
+      expect(paths(check("--changed=main"))).toEqual([...expected, "old/.DS_Store"].sort());
       if (process.platform === "win32") {
         write(".", "git.exe", "not Git");
         expect(paths(check("--changed"))).toEqual(expected);
@@ -81,6 +83,35 @@ describe("cli", () => {
         "with space [1]/.DS_Store", "with space [1]/new/.DS_Store",
       ]);
       expect(check("--changed=missing").code).toBe(2);
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+
+  it("checks the staged snapshot without changing the working tree or index", () => {
+    const root = mkdtempSync(join(tmpdir(), "chous-staged-"));
+    const git = (...args: string[]) => {
+      const result = spawnSync("git", args, { cwd: root, encoding: "utf8" });
+      expect(result.status, result.stderr).toBe(0);
+    };
+    const config = join(root, ".nvmrc");
+    try {
+      git("init", "-q", "-b", "main");
+      expect(runCli(["--staged", "--json"], root).code).toBe(0);
+      writeFileSync(config, "16\n");
+      writeFileSync(join(root, ".gitattributes"), ".nvmrc filter=chous-test\n");
+      git("add", ".nvmrc", ".gitattributes");
+      const index = readFileSync(join(root, ".git", "index"));
+      git("config", "filter.chous-test.smudge", "chous-test-filter-unavailable");
+      git("config", "filter.chous-test.required", "true");
+      writeFileSync(config, "24\n");
+      writeFileSync(join(root, ".node-version"), "14\n");
+      const staged = runCli(["--staged", "--json", "-l", "en"], root);
+      expect(staged.code, staged.stderr).toBe(1);
+      expect(JSON.parse(staged.stdout).findings.map((f: { path: string }) => f.path)).toEqual([".nvmrc (Node 16)"]);
+      expect(readFileSync(config, "utf8")).toBe("24\n");
+      expect(readFileSync(join(root, ".git", "index"))).toEqual(index);
+      expect(runCli(["--staged", "--changed"], root).code).toBe(2);
     } finally {
       rmSync(root, { recursive: true, force: true });
     }

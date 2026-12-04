@@ -143,16 +143,18 @@ chous 对具体软件知道的那一点（停止维护时间表、废弃事件�
 
 ```bash
 npx chous                 # 检查当前目录
+npx chous src/a.ts src/b.ts # 按显式文件路径划定检查范围
 npx chous --json          # 以数据形式输出所有结果，给 agent 用
 npx chous manifesto       # 输出品味宣言，给 agent 读完再审视整个仓库
 npx chous claude install  # 在 Claude Code hooks 里运行 chous
 npx chous cursor install  # 在 Cursor hooks 里运行 chous
 npx chous scan .          # 找出目录下的 git 仓库，逐个检查
-npx chous --changed       # 按与 origin/HEAD 的共同祖先以来的改动限定范围
+npx chous --changed       # 用与 origin/HEAD、main 或 master 的共同祖先划定范围
 npx chous --changed=HEAD  # 按本地工作树改动限定范围
+npx chous --staged        # 在暂存快照中检查受影响范围
 ```
 
-`--changed=<ref>` 接受本地 Git 引用或提交哈希。可见的未跟踪文件也计入改动。检查沿用按路径限定范围的逻辑，因此也会报告受影响范围里的旧问题。所需 Git 历史须已在本地。
+`--changed=<ref>` 直接比较工作树和指定的本地引用或提交，也包括可见的未跟踪文件。`--staged` 读取暂存快照，部分暂存的文件也以索引里的版本为准。父仓库的这两种改动清单都跳过子模块。Git 选出的路径和显式传入的文件路径一样，用来划定检查范围，因此范围内的旧问题也可能出现。
 
 输出支持英文和中文（`-l en` / `-l zh`，默认跟随系统）。
 

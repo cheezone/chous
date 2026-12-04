@@ -13,7 +13,7 @@ import { createColorizer } from "./color";
 import { getT, isLocale, locales, type MessageKey, type TFunction } from "./i18n";
 import { detectSystemLang } from "./runtime";
 import { APP_NAME } from "./constants";
-import { gitChanges } from "./vfs/git-changes";
+import { withGitChanges } from "./vfs/git-changes";
 
 const packageJson = JSON.parse(
   readFileSync(resolve(dirname(fileURLToPath(import.meta.url)), "../package.json"), "utf8"),
@@ -33,6 +33,7 @@ type CliOptions = {
   /** File paths from lint-staged or similar tools. */
   filePaths?: string[];
   changed?: string | true;
+  staged?: boolean;
   json?: boolean;
   scanDir?: string;
   /** `scan`: check every repository below, one report. */
@@ -78,11 +79,10 @@ function parseArgs(argv: string[], t: TFunction): CliOptions {
         i++;
       }
     } else if (a === "manifesto") opts.command = "manifesto";
+    else if (a === "--staged") opts.staged = true;
     else if (a === "--changed") opts.changed = true;
-    else if (a.startsWith("--changed=")) {
-      opts.changed = a.slice("--changed=".length);
-      if (!opts.changed) throw new Error(t("cli.error.changedBase"));
-    } else if (a === "--json") opts.json = true;
+    else if (a.startsWith("--changed=")) opts.changed = a.slice("--changed=".length) || true;
+    else if (a === "--json") opts.json = true;
     else if (a === "--help" || a === "-h") opts.help = true;
     else if (a === "--verbose" || a === "-v") opts.verbose = true;
     else if (a === "--no-color") opts.color = false;
@@ -102,7 +102,9 @@ function parseArgs(argv: string[], t: TFunction): CliOptions {
   }
 
   if (filePaths.length > 0) opts.filePaths = filePaths;
-  if (opts.changed && (opts.command !== "lint" || opts.filePaths)) throw new Error(t("cli.error.changedScope"));
+  if ((opts.changed || opts.staged) && (opts.command !== "lint" || opts.filePaths || (opts.changed && opts.staged))) {
+    throw new Error(t("cli.error.changedScope"));
+  }
   return opts;
 }
 
@@ -125,6 +127,7 @@ function printHelp(t: TFunction): void {
     row("-l, --lang <code>", "cli.help.langHint"),
     row("--json", "cli.help.jsonHint"),
     row("--changed[=<ref>]", "cli.help.changedHint"),
+    row("--staged", "cli.help.stagedHint"),
     row("--no-color", "cli.help.noColorHint"),
     row("-h, --help", "cli.help.helpHint"),
     "",
@@ -225,17 +228,25 @@ function relevantDirsFor(cwd: string, filePaths: string[], topLevelOnly = false)
   return dirs;
 }
 
-async function runLint(opts: CliOptions, t: TFunction): Promise<number> {
-  const changed = opts.changed && gitChanges(opts.cwd, opts.changed, t);
-  const paths = changed ? changed.paths : opts.filePaths;
-  const root = changed ? changed.root : opts.cwd;
-  const relevantDirs = paths?.length ? relevantDirsFor(root, paths, Boolean(changed)) : undefined;
+async function lintSelection(opts: CliOptions, t: TFunction) {
+  if (opts.changed || opts.staged) {
+    const mode = opts.staged ? "staged" : "changed";
+    const ref = typeof opts.changed === "string" ? opts.changed : undefined;
+    return withGitChanges(opts.cwd, mode, ref, t, async (root, paths, contentsRoot) => {
+      if (!paths.length) return { root, tastes: [], issues: [], fileCount: 0, duration: 0 };
+      const result = await lintWorkspace({ root: contentsRoot, relevantDirs: relevantDirsFor(contentsRoot, paths, true) });
+      return { ...result, root };
+    });
+  }
+  const relevantDirs = opts.filePaths?.length ? relevantDirsFor(opts.cwd, opts.filePaths) : undefined;
   // A folder of repositories: each is checked as git sees it, with its own index and ignore rules.
   // `scan` asks for every repository below, even inside one.
-  const below = changed || relevantDirs ? undefined : opts.scanAll ? findGitRepos(opts.cwd).filter((r) => r !== resolve(opts.cwd)) : reposBelow(opts.cwd);
-  const repos = below?.length ? below : undefined;
-  const result = changed && !changed.paths.length ? { root, tastes: [], issues: [], fileCount: 0, duration: 0 }
-    : repos ? await lintRepos(opts.cwd, repos) : await lintWorkspace({ root, relevantDirs });
+  const below = relevantDirs ? undefined : opts.scanAll ? findGitRepos(opts.cwd).filter((r) => r !== resolve(opts.cwd)) : reposBelow(opts.cwd);
+  return below?.length ? lintRepos(opts.cwd, below) : lintWorkspace({ root: opts.cwd, relevantDirs });
+}
+
+async function runLint(opts: CliOptions, t: TFunction): Promise<number> {
+  const result = await lintSelection(opts, t);
 
   if (opts.json) {
     console.log(JSON.stringify(reportToJSON(result, t, VERSION), null, 2));
