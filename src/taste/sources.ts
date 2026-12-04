@@ -66,6 +66,7 @@ export const SOURCES: Partial<Record<MessageKey, Source[]>> = {
 for (const [product, { source }] of Object.entries(EOL)) {
   SOURCES[`eol.${product}` as MessageKey] = [{ url: source }];
 }
+SOURCES["eol.nodeEngines"] = SOURCES["eol.node"];
 
 /** Sources for an issue: of its reason, its message, or a message inside the message. */
 export function sourcesFor(keys: Array<MessageKey | undefined>): Source[] {

@@ -97,6 +97,7 @@ type DepKey = (typeof npmPackages)[number]["names"][0];
 
 /** `dep.<first name>`: why a package is listed, per language. */
 export const depMessages = (lang: Lang) => byLang(npmPackages.map((p) => [p.names[0], p.why] as [DepKey, PackageFact["why"]]), lang);
+export const depAdviceMessages = (lang: Lang) => byLang(npmPackages.map((p) => [p.names[0], p.use] as [DepKey, PackageFact["use"]]), lang);
 
 /** `dep.<first name>` → the authors' own words. */
 export const DEP_SOURCES = Object.fromEntries(npmPackages.flatMap((p) => ("sources" in p && p.sources ? [[`dep.${p.names[0]}`, p.sources]] : []))) as Partial<Record<`dep.${DepKey}`, Source[]>>;

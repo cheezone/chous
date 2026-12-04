@@ -58,7 +58,7 @@ export type DepsRule = RuleBase & {
   /** Package names, or a scope wildcard such as `@scope/*`. */
   names: string[];
   /** What to use instead. */
-  use: string;
+  use: string | MessageRef;
   /** The platform ships something similar: whether it fully replaces the package is for review. */
 };
 

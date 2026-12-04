@@ -137,7 +137,7 @@ export type PackageFact = {
   /** One package, or several doing the same job; the first names the reason. */
   names: readonly string[];
   /** What to use instead. */
-  use: string;
+  use: Text;
   why: Text;
   /** The authors' own words: required, except for what the platform ships. */
   sources?: Source[];

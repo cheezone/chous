@@ -133,9 +133,9 @@ describe("cli", () => {
     const zh = runCli(["-l", "zh", "-v"], garbage).stdout;
     const en = runCli(["-l", "en", "-v"], garbage).stdout;
     // Headline, then the reason, then the places, then what to do.
-    expect(zh).toMatch(/× moment\n {4}维护者称它为处于维护模式的遗留项目。\n[\s\S]*?\n {2}建议：dayjs \/ date-fns \/ Temporal\n/);
+    expect(zh).toMatch(/× moment\n {4}维护者称它为处于维护模式的遗留项目。\n[\s\S]*?\n {2}建议：先把日期处理代码迁到 Day\.js、date-fns 或 Temporal/);
     expect(zh).toContain("  参考：https://momentjs.com/docs/#/-project-status/");
-    expect(en).toMatch(/× moment\n {4}Its maintainers call it a legacy project in maintenance mode\.\n[\s\S]*?\n {2}help: dayjs \/ date-fns \/ Temporal\n/);
+    expect(en).toMatch(/× moment\n {4}Its maintainers call it a legacy project in maintenance mode\.\n[\s\S]*?\n {2}help: Move the date-handling code to Day\.js, date-fns, or Temporal/);
   });
 
   it("speaks JSON to agents: every finding with its verdict, taste and sources", () => {
@@ -146,6 +146,22 @@ describe("cli", () => {
     expect(report.counts.smells).toBeGreaterThan(0);
     const node = report.findings.find((f: { path: string }) => f.path === ".nvmrc (Node 16)");
     expect(node).toMatchObject({ verdict: "smell", value: "modernity", key: "issue.lifecycle.ended", sources: ["https://github.com/nodejs/Release/blob/main/schedule.json"] });
+  });
+
+  it("gives different actions for an old workflow runtime, engines range, and ESLint dependency", () => {
+    const root = mkdtempSync(join(tmpdir(), "chous-lifecycle-advice-"));
+    try {
+      mkdirSync(join(root, ".github", "workflows"), { recursive: true });
+      writeFileSync(join(root, ".github", "workflows", "release.yml"), "jobs:\n  release:\n    steps:\n      - uses: actions/setup-node@v7\n        with:\n          node-version: 16\n");
+      writeFileSync(join(root, "package.json"), JSON.stringify({ engines: { node: "16.x" }, devDependencies: { eslint: "^8.57.0" } }));
+      const result = runCli(["-l", "zh"], root);
+      expect(result.code, result.stderr).toBe(1);
+      expect(result.stdout).toContain("╰─[.github/workflows/release.yml]\n  建议：查 Node.js 发布计划");
+      expect(result.stdout).toContain("╰─[package.json (engines.node)]\n  建议：先用仍在维护的 Node.js 版本跑测试");
+      expect(result.stdout).toContain("╰─[package.json]\n  建议：先确认插件支持哪个仍在维护的 ESLint 版本");
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
   });
 
   it("shows a scoped deprecated dependency's name once in the text report", () => {

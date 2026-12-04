@@ -19,7 +19,10 @@ export default tool({
       const m = /Angular versions v(\d+) to v(\d+) are no longer supported\./.exec(raw);
       return m ? Array.from({ length: Number(m[2]) - Number(m[1]) + 1 }, (_, i) => ({ version: String(Number(m[1]) + i), date: "" })) : [];
     },
-    use: { en: "a supported Angular release", zh: "仍受支持的 Angular 版本" },
+    use: {
+      en: "Use the Angular Update Guide to plan the upgrade to a supported release, then build and test the app",
+      zh: "按 Angular 官方升级指南把项目升到仍受支持的版本，再构建并测试应用",
+    },
     versions,
     examples: { smell: [{ "package.json": pkg("^17.3.0") }], clean: [{ "package.json": pkg("^21.0.0") }] },
   },

@@ -1,5 +1,5 @@
 import type { Rule } from "../types";
-import { DEPRECATED, depReason } from "./deps";
+import { DEPRECATED, depAdvice, depReason } from "./deps";
 
 export type JsProject = {
   /** A package inside a monorepo: the root owns the lockfile. */
@@ -32,7 +32,7 @@ export function js(project: JsProject = {}): Rule[] {
   }
   rules.push({ kind: "deprecated", value: "modernity", source });
   for (const dep of DEPRECATED) {
-    rules.push({ kind: "deps", names: dep.names, use: dep.use, reason: depReason(dep), value: "modernity", source });
+    rules.push({ kind: "deps", names: dep.names, use: { t: depAdvice(dep) }, reason: depReason(dep), value: "modernity", source });
   }
   return rules;
 }

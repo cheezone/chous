@@ -49,7 +49,10 @@ export default tool({
     source: "https://peps.python.org/api/release-cycle.json",
     data: "https://peps.python.org/api/release-cycle.json",
     parse: (raw) => jsonSchedule(raw, "end_of_life", (name) => (/^\d+\.\d+$/.test(name) ? name : undefined)),
-    use: { en: "a supported Python 3 release", zh: "仍在维护的 Python 3 版本" },
+    use: {
+      en: "Choose a supported Python 3 release your dependencies support, update the runtime version, and run the test suite on it",
+      zh: "选一个依赖支持且仍在维护的 Python 3 版本，更新运行环境的版本声明，再用这个版本跑测试",
+    },
     versions,
     examples: { smell: [{ ".python-version": "3.8\n" }], clean: [{ ".python-version": "3.13\n" }] },
   },

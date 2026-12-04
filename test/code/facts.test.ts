@@ -130,7 +130,7 @@ describe("npm packages", () => {
   for (const pkg of PACKAGES) {
     it(`${pkg.names[0]}: says why in both languages, and quotes its authors unless the platform replaced it`, () => {
       complete(pkg.why);
-      expect(pkg.use.trim()).not.toBe("");
+      complete(pkg.use);
       if (pkg.kind === "native") return;
       expect(pkg.sources?.length).toBeGreaterThan(0);
       for (const source of pkg.sources ?? []) {

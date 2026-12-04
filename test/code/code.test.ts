@@ -40,7 +40,7 @@ const EXPECTED: Record<string, Array<[string, string]>> = {
     ["zod is on major versions 3, 4", "packages/ui/package.json"],
     ["zod is on major versions 3, 4", "package.json"],
     ["zod is on major versions 3, 4", "apps/web/package.json"],
-    ["a lockfile inside a workspace package", "apps/web/pnpm-lock.yaml"],
+    ["a package-local lockfile or workspace file", "apps/web/pnpm-lock.yaml"],
   ],
 };
 

@@ -359,6 +359,25 @@ describe("directories that copy each other", () => {
     });
   });
 
+  it("omits zero differences from directory-copy summaries", async () => {
+    const { detailItems } = await import("../../src/rules/report");
+    const { getT } = await import("../../src/i18n");
+    const issue = {
+      ruleKind: "measures", ruleSource: { taste: "base" }, value: "order", verdict: "review",
+      path: ".", displayPath: "./", message: { key: "issue.measure.mirrors" },
+      details: { mirrors: [
+        { dirs: ["a", "b"], same: 136, differ: 0 },
+        { dirs: ["c", "d"], same: 14, differ: 1 },
+      ] },
+    } as const;
+    expect(detailItems(getT("zh").t, issue).map(({ text }) => text)).toEqual([
+      "136 个相同", "14 个相同 · 1 个不同",
+    ]);
+    expect(detailItems(getT("en").t, issue).map(({ text }) => text)).toEqual([
+      "136 identical", "14 identical · 1 different",
+    ]);
+  });
+
   it("reports the set, and leaves its files out of the copies", async () => {
     const files: Record<string, string> = {};
     for (let i = 0; i < 12; i++) {

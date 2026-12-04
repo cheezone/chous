@@ -44,7 +44,8 @@ Modernity 3
 
   × Node 16 reached end of life on 2023-09-11
    ╰─[.nvmrc]
-  help: a supported LTS release
+  help: Pick a supported LTS from the Node.js release schedule, update the version above, and
+        rerun CI or tests on it
 
   × request 2.88.2, deprecated by its authors on npm
     “request has been deprecated, see https://github.com/request/request/issues/3142”
@@ -52,7 +53,8 @@ Modernity 3
 
   × Vue 2 reached end of life on 2023-12-31
    ╰─[package.json]
-  help: Vue 3
+  help: Use the Vue 3 migration guide to update Vue and the affected components, then build and
+        test the app
 
 Order 3
 
@@ -67,12 +69,13 @@ Order 3
   × same name as README.md except for case
     macOS and Windows keep only one of them on checkout
    ╰─[Readme.md]
-  help: keep one name
+  help: compare the contents first. If both are needed, give them distinct names and update
+        their references
 
   × mixed naming styles
     camelCase ×1 + kebab-case ×1 (asyncData.ts, lazy-hydration.ts)
    ╰─[src/composables/]
-  help: one directory, one way of naming
+  help: choose one of the styles above, rename the outliers, and update their references
 
 Cleanliness 2
 
@@ -89,7 +92,8 @@ To review 2  chous knows the fact, not the purpose. You or your agent decide.
   ⚠ 2 source files over 1000 lines or 100 KiB
    ╭─[src/api.ts]    6763 lines · 132 KiB
    ╰─[src/board.ts]  1840 lines · 36 KiB
-  help: whether one holds too many jobs is for you or your agent to judge; never split mechanically
+  help: check whether each file combines responsibilities that can be maintained separately.
+        Keep files with one job intact
 
   ⚠ a compiled executable or library
    ╰─[bin/server]

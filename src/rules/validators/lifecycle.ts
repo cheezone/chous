@@ -239,7 +239,7 @@ export function checkLifecycle(rule: LifecycleRule, context: RuleValidatorContex
       context.rawIssues.push(issueFromRule(rule, {
         path: `${context.snapshot.manifest.path}#engines`,
         displayPath: "package.json (engines.node)",
-        message: { key: "issue.lifecycle.declared", params: { versions: declared.map((m) => `Node ${m}`).join(", "), date: last, use: { t: "eol.node" } } },
+        message: { key: "issue.lifecycle.declared", params: { versions: declared.map((m) => `Node ${m}`).join(", "), date: last, use: { t: "eol.nodeEngines" } } },
       }));
     }
   }

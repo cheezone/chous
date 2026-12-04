@@ -20,7 +20,10 @@ export default tool({
       [...htmlText(raw).matchAll(/\b(\d+)\.0\.0 ((?:(?:[A-Z][a-z]{2} \d{1,2}, \d{4})(?: †)? |— ){3})([A-Z][a-z]{2}) (\d{1,2}), (\d{4})( †)?/g)]
         .filter((m) => !m[6])
         .map((m) => ({ version: m[1]!, date: isoDate(m[3]!, m[4]!, m[5]!) })),
-    use: { en: "one of the three latest stable Electron releases", zh: "最新的三个稳定版 Electron 之一" },
+    use: {
+      en: "Update the `electron` dependency to a supported release, then repackage the app and check that it launches",
+      zh: "把 `electron` 依赖升到仍受支持的版本，重新打包应用并确认能启动",
+    },
     versions,
     examples: { smell: [{ "package.json": pkg("^39.8.10") }], clean: [{ "package.json": pkg("^45.0.0") }] },
   },

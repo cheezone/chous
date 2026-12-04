@@ -39,7 +39,7 @@ const WORDS = {
     packages: "npm packages",
     pkg: "Package",
     verdict: "Verdict",
-    use: "Use instead",
+    use: "Suggested action",
     why: "Why",
     smell: "smell",
     review: "review",
@@ -67,7 +67,7 @@ const WORDS = {
     packages: "npm 包",
     pkg: "包",
     verdict: "结论",
-    use: "改用",
+    use: "建议",
     why: "原因",
     smell: "臭味",
     review: "待审视",
@@ -122,7 +122,7 @@ export function catalog(lang: Lang): string {
 
   out.push(`## ${w.packages}`, "", `| ${w.pkg} | ${w.verdict} | ${w.use} | ${w.why} |`, "|---|---|---|---|");
   for (const p of PACKAGES) {
-    out.push(`| ${p.names.map((n) => `\`${n}\``).join(", ")} | ${p.kind === "native" ? w.review : w.smell} | ${cell(p.use)} | ${say(p.why, lang)} |`);
+    out.push(`| ${p.names.map((n) => `\`${n}\``).join(", ")} | ${p.kind === "native" ? w.review : w.smell} | ${say(p.use, lang)} | ${say(p.why, lang)} |`);
   }
   return `${out.join("\n")}\n`;
 }

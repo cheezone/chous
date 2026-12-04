@@ -28,7 +28,7 @@
 
 | 品味 | chous 说 | 来源 | 真实命中 |
 |---|---|---|---|
-| 洁净 | 不该提交：`**/.env*.local` — 本地环境变量文件，可能含密钥：Vite 和 Next.js 官方都要求把 *.local 加进 .gitignore → 加进 .gitignore | vite.dev, nextjs.org | 尚未见到 |
+| 洁净 | 不该提交：`**/.env*.local` — 本地环境变量文件，可能含密钥：Vite 和 Next.js 官方都要求把 *.local 加进 .gitignore → 把这条路径加进 .gitignore。如果 Git 已跟踪这个文件，还要取消跟踪 | vite.dev, nextjs.org | 尚未见到 |
 
 ### Vue
 
@@ -134,15 +134,15 @@
 
 | 品味 | chous 说 | 来源 | 真实命中 |
 |---|---|---|---|
-| 洁净 | 不该提交：`**/.idea/workspace.xml` — 个人的 IDE 状态：JetBrains 说 workspace.xml 不应共享，.idea 里其余文件可以提交 → 加进 .gitignore | jetbrains.com | Beeta-inc/nbheditor.apps.beeta.com |
+| 洁净 | 不该提交：`**/.idea/workspace.xml` — 个人的 IDE 状态：JetBrains 说 workspace.xml 不应共享，.idea 里其余文件可以提交 → 把这条路径加进 .gitignore。如果 Git 已跟踪这个文件，还要取消跟踪 | jetbrains.com | Beeta-inc/nbheditor.apps.beeta.com |
 
 ## npm 包
 
-| 包 | 结论 | 改用 | 原因 |
+| 包 | 结论 | 建议 | 原因 |
 |---|---|---|---|
-| `moment` | 臭味 | dayjs / date-fns / Temporal | 维护者称它为处于维护模式的遗留项目。 |
-| `babel-polyfill`, `@babel/polyfill` | 臭味 | a modern runtime target | Babel 自 7.4.0 起宣布废弃，改用 core-js/stable。 |
-| `karma` | 臭味 | a browser-mode test runner (Vitest, Playwright) | 作者已宣布废弃。 |
-| `react-scripts` | 臭味 | a framework, or Vite / Parcel / Rsbuild | Create React App 已于 2025 年废弃。 |
-| `@vue/cli-service` | 臭味 | create-vue (Vite) | 作者原话：Vue CLI 已进入维护模式。 |
-| `react-test-renderer` | 臭味 | @testing-library/react | React 官方已宣布废弃，不再维护。 |
+| `moment` | 臭味 | 先把日期处理代码迁到 Day.js、date-fns 或 Temporal，再移除 `moment`，并验证日期解析和时区处理 | 维护者称它为处于维护模式的遗留项目。 |
+| `babel-polyfill`, `@babel/polyfill` | 臭味 | 找出旧 polyfill 的导入，按 Babel 的迁移说明改用 `core-js/stable`，再用项目支持的运行环境测试 | Babel 自 7.4.0 起宣布废弃，改用 core-js/stable。 |
+| `karma` | 臭味 | 选定浏览器测试工具后，迁移 Karma 的测试入口和配置，再跑一遍现有浏览器测试 | 作者已宣布废弃。 |
+| `react-scripts` | 臭味 | 先把开发、构建和测试脚本迁到选定的框架或构建工具，确认都能跑通后再移除 `react-scripts` | Create React App 已于 2025 年废弃。 |
+| `@vue/cli-service` | 臭味 | 参考 `create-vue` 生成的 Vite 配置迁移开发和构建脚本，跑通构建后移除 `@vue/cli-service` | 作者原话：Vue CLI 已进入维护模式。 |
+| `react-test-renderer` | 臭味 | 找出依赖渲染树的测试。React DOM 项目可用 `@testing-library/react` 改写，测试通过后移除 `react-test-renderer` | React 官方已宣布废弃，不再维护。 |

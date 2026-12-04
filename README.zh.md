@@ -44,7 +44,7 @@ npx chous
 
   × Node 16 已于 2023-09-11 停止维护
    ╰─[.nvmrc]
-  建议：仍在维护的 LTS 版本
+  建议：查 Node.js 发布计划，选一个仍受支持的 LTS，更新上面的版本声明，再用新版本跑 CI 或测试
 
   × request 2.88.2，作者已在 npm 上宣布废弃
     「request has been deprecated, see https://github.com/request/request/issues/3142」
@@ -52,7 +52,7 @@ npx chous
 
   × Vue 2 已于 2023-12-31 停止维护
    ╰─[package.json]
-  建议：Vue 3
+  建议：按 Vue 3 迁移指南更新 Vue 和受影响的组件，再构建并测试应用
 
 秩序 3
 
@@ -67,12 +67,12 @@ npx chous
   × 和 README.md 只差大小写
     在 macOS 和 Windows 上检出时只会留下一个
    ╰─[Readme.md]
-  建议：只留一个名字
+  建议：先比对两份内容。两份都要留时，给它们不同的名字并更新引用
 
   × 命名风格混用
     camelCase ×1 + kebab-case ×1（asyncData.ts, lazy-hydration.ts）
    ╰─[src/composables/]
-  建议：同一个目录只用一种起名方式
+  建议：从上面列出的风格里选一种，重命名风格不一致的项，并更新引用
 
 洁净 2
 
@@ -89,7 +89,7 @@ npx chous
   ⚠ 2 个源文件超过 1000 行或 100 KiB
    ╭─[src/api.ts]    6763 行 · 132 KiB
    ╰─[src/board.ts]  1840 行 · 36 KiB
-  建议：是否承担了太多职责，由你或你的 agent 判断；不要机械拆分
+  建议：先看文件是否混了几个能独立维护的职责。有的话按职责拆分，职责单一就保留
 
   ⚠ 编译好的可执行文件或库
    ╰─[bin/server]

@@ -9,15 +9,17 @@ import { PACKAGES } from "../facts";
 /** Why it is listed lives with the entry in src/facts/packages/, as `dep.<first name>`. */
 export type ObsoleteDep = {
   names: string[];
-  /** What to use instead. */
-  use: string;
 };
 
-const of = (kind: PackageFact["kind"]): ObsoleteDep[] => PACKAGES.filter((p) => p.kind === kind).map(({ names, use }) => ({ names: [...names], use }));
+const of = (kind: PackageFact["kind"]): ObsoleteDep[] => PACKAGES.filter((p) => p.kind === kind).map(({ names }) => ({ names: [...names] }));
 
 /** Deprecated, or called legacy, by its own authors. */
 export const DEPRECATED = of("deprecated");
 
 export function depReason(dep: ObsoleteDep): MessageKey {
   return `dep.${dep.names[0]}` as MessageKey;
+}
+
+export function depAdvice(dep: ObsoleteDep): MessageKey {
+  return `depAdvice.${dep.names[0]}` as MessageKey;
 }
