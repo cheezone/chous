@@ -227,7 +227,7 @@ function relevantDirsFor(cwd: string, filePaths: string[], topLevelOnly = false)
 
 async function runLint(opts: CliOptions, t: TFunction): Promise<number> {
   const changed = opts.changed && gitChanges(opts.cwd, opts.changed, t);
-  const paths = changed ? changed.paths.map((path) => resolve(opts.cwd, path)) : opts.filePaths;
+  const paths = changed ? changed.paths : opts.filePaths;
   const root = changed ? changed.root : opts.cwd;
   const relevantDirs = paths?.length ? relevantDirsFor(root, paths, Boolean(changed)) : undefined;
   // A folder of repositories: each is checked as git sees it, with its own index and ignore rules.

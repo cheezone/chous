@@ -56,11 +56,11 @@ export function gitChanges(cwd: string, ref: string | true, t: TFunction) {
   if (filters.some((key) => /[=�]/.test(key))) throw new Error(t("cli.error.gitFilterKey"));
   const overrides = filters.flatMap((key) => ["-c", `${key}=${key.endsWith(".required") ? "false" : ""}`]);
   const changed = requireGit([
-    ...overrides, "diff", "--name-only", "-z", "--relative", "--no-renames", "--no-ext-diff", "--no-textconv",
+    ...overrides, "diff", "--name-only", "-z", "--no-relative", "--no-renames", "--no-ext-diff", "--no-textconv",
     "--ignore-submodules=dirty", common.stdout.trim(), "--", ".",
   ]);
-  const untracked = requireGit(["ls-files", "--others", "--exclude-standard", "-z", "--", "."]);
-  // Git prints POSIX paths relative to cwd, even when called from a subdirectory.
+  const untracked = requireGit(["ls-files", "--full-name", "--others", "--exclude-standard", "-z", "--", "."]);
+  // Both lists are relative to Git's root, even if cwd uses a Windows short name or junction.
   const paths = (changed + untracked).split("\0").filter((path) => {
     if (!path || path.startsWith("/") || path.split("/").includes("..")) return false;
     return sep !== "\\" || !/[\\:]|[. ](?:\/|$)/.test(path);

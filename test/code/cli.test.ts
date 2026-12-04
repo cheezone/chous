@@ -76,7 +76,10 @@ describe("cli", () => {
         expect(paths(check("--changed"))).toEqual(expected);
       }
       expect(paths(check("--changed=HEAD"))).toEqual(["clean/.DS_Store", "untracked/.DS_Store"]);
-      expect(paths(check("--changed", join(root, "with space [1]")))).toEqual(["with space [1]/.DS_Store"]);
+      write("with space [1]/new", ".DS_Store", junk);
+      expect(paths(check("--changed", join(root, "with space [1]")))).toEqual([
+        "with space [1]/.DS_Store", "with space [1]/new/.DS_Store",
+      ]);
       expect(check("--changed=missing").code).toBe(2);
     } finally {
       rmSync(root, { recursive: true, force: true });
