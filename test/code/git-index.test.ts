@@ -74,6 +74,33 @@ describe("what git tracks", () => {
     expect(paths.some((p) => p.startsWith("node_modules/"))).toBe(false);
   });
 
+  it("reports tracked pnpm command shims in nested node_modules", async () => {
+    // DesignHub v1.2.0 tracks a pnpm shim with this marker under packages/cli.
+    // https://github.com/yakew7/DesignHub/blob/5b3c37c62ca95cb9704cb1e08dbd44622cfbd340/packages/cli/node_modules/.bin/vite
+    // Its /node_modules ignore pattern only applies at the repository root.
+    // https://github.com/yakew7/DesignHub/blob/5b3c37c62ca95cb9704cb1e08dbd44622cfbd340/.gitignore#L2
+    // pnpm documents that it generates command shims in node_modules/.bin.
+    // https://github.com/pnpm/pnpm/blob/main/pnpm/docs/settings/other.md#extendnodepath
+    // Keep the generated marker and an executable target, using a fixture path.
+    const shim = '#!/bin/sh\nexec node "$(dirname "$0")/../vite/bin/vite.js" "$@"\n'
+      + '# cmd-shim-target=/checkout/packages/cli/node_modules/vite/bin/vite.js\n';
+    const trackedShim = "packages/cli/node_modules/.bin/vite";
+    const root = repo({
+      ".gitignore": "/node_modules\n",
+      "package.json": '{"name":"shim-test","private":true}',
+      [trackedShim]: shim,
+      "packages/handwritten/node_modules/.bin/vite": "#!/bin/sh\nexit 0\n",
+      "tests/fixtures/cli/node_modules/.bin/vite": shim,
+    }, []);
+    const untrackedShim = join(root, "packages/local/node_modules/.bin/vite");
+    mkdirSync(dirname(untrackedShim), { recursive: true });
+    writeFileSync(untrackedShim, shim);
+
+    expect(trackedPaths(root)?.has(trackedShim)).toBe(true);
+    const artifacts = (await lintWorkspace({ root })).issues.filter((issue) => issue.message.key === "issue.leak.artifact");
+    expect(artifacts.map(({ verdict, displayPath }) => [verdict, displayPath])).toEqual([["smell", "packages/cli/node_modules/"]]);
+  });
+
   it("has nothing to say outside a repository", () => {
     expect(trackedPaths(mkdtempSync(join(tmpdir(), "chous-nogit-")))).toBeUndefined();
   });

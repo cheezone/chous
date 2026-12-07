@@ -6,7 +6,8 @@ import { hashFile, readBytes, READ_LIMIT } from "../../fsutil";
 import type { IssueMessage, MeasuresRule, Value, Verdict } from "../../types";
 import type { RuleValidatorContext } from "./types";
 import { issueFromRule } from "./types";
-import { MEASURES, ROOT_CONTRACT_DOCS, SOURCE_FILE } from "../../taste/hygiene";
+import { MEASURES, ROOT_CONTRACT_DOCS } from "../../taste/hygiene";
+import { isSourceFile } from "../../taste/source-extensions";
 import { GENERATED } from "../../facts/kit";
 import { rememberSource } from "./contracts";
 
@@ -101,7 +102,7 @@ export function mirrorSets(sizes: Map<string, number>, hash: (rel: string) => st
     const shared = identical.length + changed.length;
     const smallest = Math.min(...dirs.map((d) => contents.get(d)!.size));
     const ok = identical.length >= MEASURES.mirrorFiles && identical.length * 2 >= shared && shared * 2 >= smallest;
-    return { dirs: [...dirs].sort(), identical, changed, ok };
+    return { dirs: [...dirs].sort(), identical, changed, count, ok };
   };
 
   const sets: Array<Set<string> | undefined> = [];
@@ -128,9 +129,10 @@ export function mirrorSets(sizes: Map<string, number>, hash: (rel: string) => st
 
   // A duplicate group is explained only if all files share a single mirror set and relative path.
   let copyId = 0;
+  let differentPathBudget = 128;
   const result = sets.flatMap((s) => {
     if (!s) return [];
-    const { dirs, identical, changed } = judge([...s]);
+    const { dirs, identical, changed, count } = judge([...s]);
     for (const rest of identical) {
       copyId++;
       for (const d of dirs) {
@@ -141,7 +143,34 @@ export function mirrorSets(sizes: Map<string, number>, hash: (rel: string) => st
         else covered.set(path, [copyId]);
       }
     }
-    return [{ dirs, same: identical.length, differ: changed.length, changed }];
+    // Only compare unmatched paths after the directories qualify as copies.
+    const unmatched = new Map<number, Array<{ dir: string; path: string }>>();
+    for (const dir of dirs) {
+      for (const rest of contents.get(dir)!) {
+        if (count.get(rest) !== 1) continue;
+        const path = `${dir}/${rest}`;
+        const size = sizes.get(path)!;
+        if (size === 0) continue;
+        const batch = unmatched.get(size) ?? [];
+        batch.push({ dir, path });
+        unmatched.set(size, batch);
+      }
+    }
+    const batches = [...unmatched.values()].filter((batch) => batch.some(({ dir }) => dir !== batch[0]!.dir));
+    const candidates = batches.reduce((total, batch) => total + batch.length, 0);
+    const mirror = { dirs, same: identical.length, differ: changed.length, changed };
+    if (candidates > differentPathBudget) return [mirror];
+    differentPathBudget -= candidates;
+    const differentPaths: string[][] = [];
+    for (const batch of batches) {
+      for (const [digest, matches] of Map.groupBy(batch, ({ path }) => hash(path))) {
+        if (digest !== undefined && matches.some(({ dir }) => dir !== matches[0]!.dir)) {
+          differentPaths.push(matches.map(({ path }) => path).sort());
+        }
+      }
+    }
+    differentPaths.sort((a, b) => a[0]!.localeCompare(b[0]!));
+    return [{ ...mirror, ...(differentPaths.length ? { differentPaths } : {}) }];
   });
   result.sort((x, y) => y.same + y.differ - (x.same + x.differ) || x.dirs[0]!.localeCompare(y.dirs[0]!));
   return { sets: result, covered };
@@ -210,7 +239,7 @@ export function checkMeasures(rule: MeasuresRule, context: RuleValidatorContext)
       continue;
     }
 
-    if (!SOURCE_FILE.test(entry.name)) continue;
+    if (!isSourceFile(entry.name)) continue;
     const dir = rel.includes("/") ? rel.slice(0, rel.lastIndexOf("/") + 1) : "./";
     perDir.set(dir, (perDir.get(dir) ?? 0) + 1);
     // A newline takes at least one byte. Files this small cannot exceed either limit.
@@ -226,6 +255,12 @@ export function checkMeasures(rule: MeasuresRule, context: RuleValidatorContext)
     // Reuse a complete read for same-size copy candidates. Prefixes still need a full hash.
     if ((bySize.get(size)?.length ?? 0) > 1 && text.length === size && size < READ_LIMIT) {
       hashes.set(rel, hash("sha256", text));
+    }
+    // PureBasic shares .pb with binary Protobuf data.
+    if (entry.name.toLowerCase().endsWith(".pb") && text.subarray(0, 8192).includes(0)) {
+      const dir = rel.includes("/") ? rel.slice(0, rel.lastIndexOf("/") + 1) : "./";
+      perDir.set(dir, perDir.get(dir)! - 1);
+      continue;
     }
     if (text.length === Math.min(size, READ_LIMIT)) rememberSource(context, rel, text);
     if (GENERATED.test(text.subarray(0, 1024).toString("latin1"))) continue;

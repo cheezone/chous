@@ -1,7 +1,7 @@
-import { existsSync, readdirSync } from "node:fs";
+import { existsSync, readdirSync, realpathSync } from "node:fs";
 import { mayContainArtifacts } from "../../vfs/snapshot";
 import { readBytes, readTail, readText } from "../../fsutil";
-import { join, resolve } from "node:path";
+import { join, relative, resolve } from "node:path";
 import type { ArtifactsRule, IssueMessage, LeftoverRule, TwinsRule, Verdict } from "../../types";
 import type { MessageKey } from "../../i18n";
 import type { RuleValidatorContext } from "./types";
@@ -49,6 +49,8 @@ function buildsSomething(dir: string): boolean {
 
 /** Files that only keep a directory in git. */
 const PLACEHOLDER = /^\.(gitkeep|keep|gitignore|gitattributes)$/;
+const NODE_MODULES_SHIM = /(?:^|\/)node_modules\/\.bin\/[^/]+$/;
+const SHIM_TARGET = /^# cmd-shim-target=[^\r\n]+/m;
 
 /** Build output that is not gitignored, so it gets committed. */
 export function checkArtifacts(rule: ArtifactsRule, context: RuleValidatorContext): void {
@@ -84,6 +86,29 @@ export function checkArtifacts(rule: ArtifactsRule, context: RuleValidatorContex
 
   // Shallow first, so a cache inside a reported virtual environment is not reported again.
   const files = [...snapshot.byRel.values()].filter((e) => !e.isDir);
+  // pnpm's shell shims may be the only installed files committed in a package.
+  // The Git index, .bin location, and the generator's trailer are all evidence.
+  let realRoot: string | undefined;
+  for (const entry of files) {
+    if (!snapshot.tracked || !NODE_MODULES_SHIM.test(entry.relPath) || !snapshot.tracked.has(entry.relPath)) continue;
+    const rel = entry.relPath.slice(0, entry.relPath.lastIndexOf("/.bin/"));
+    const parent = rel.slice(0, -("node_modules".length));
+    if (within(rel) || (parent && snapshot.notOurs.test(parent))) continue;
+    try {
+      realRoot ??= realpathSync(root);
+      if (relative(resolve(realRoot, entry.relPath), realpathSync(entry.absPath))) continue;
+    } catch {
+      continue;
+    }
+    const script = head(entry.absPath, 16 * 1024);
+    if (!script.startsWith("#!") || !SHIM_TARGET.test(script)) continue;
+    reported.push(rel);
+    rawIssues.push(issueFromRule(rule, {
+      path: resolve(root, rel),
+      displayPath: `${rel}/`,
+      message: { key: "issue.leak.artifact" },
+    }));
+  }
   const markers = files.filter((e) => MARKED_OUTPUT.some((m) => m.name.test(e.name))).sort((a, b) => a.relPath.split("/").length - b.relPath.split("/").length);
   for (const entry of markers) {
     const marked = MARKED_OUTPUT.find((m) => m.name.test(entry.name));

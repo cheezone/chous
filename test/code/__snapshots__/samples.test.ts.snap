@@ -19,6 +19,6 @@ exports[`real-world samples > project-layout 1`] = `[]`;
 exports[`real-world samples > pythondotorg 1`] = `
 [
   "review order ./ issue.measure.flatDirs {"count":1,"limit":50} {"dirs":[{"path":"sponsors/migrations/","files":106}]}",
-  "review order ./ issue.measure.longFiles {"count":3,"lines":1000,"kib":100} {"files":[{"path":"sponsors/tests/test_models.py","lines":1286,"bytes":53408},{"path":"sponsors/admin.py","lines":1198,"bytes":39954},{"path":"sponsors/tests/test_views_admin.py","lines":1146,"bytes":46234}]}",
+  "review order ./ issue.measure.longFiles {"count":5,"lines":1000,"kib":100} {"files":[{"path":"static/sass/style.scss","lines":3016,"bytes":64777},{"path":"sponsors/tests/test_models.py","lines":1286,"bytes":53408},{"path":"static/sass/_layout.scss","lines":1228,"bytes":29658},{"path":"sponsors/admin.py","lines":1198,"bytes":39954},{"path":"sponsors/tests/test_views_admin.py","lines":1146,"bytes":46234}]}",
 ]
 `;

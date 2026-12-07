@@ -145,6 +145,8 @@ export type WorkspaceSnapshot = {
    * `linguist-vendored` or `linguist-generated`. A directory ends in `/`.
    */
   notOurs: { test(rel: string): boolean };
+  /** Regular files in the repository root's Git index. */
+  tracked?: ReadonlySet<string>;
   /**
    * What git tracks although the repository's own .gitignore ignores it (a
    * repository root only): an ignored directory once (`dist/`, with its file
@@ -538,6 +540,7 @@ export async function buildWorkspaceSnapshot(opts: BuildSnapshotOptions): Promis
 
   const snapshot = snapshotFrom(root, byRel, {
     workspace, ig, notOurs: notOursOf(byRel), manifest: readPackageManifestSnapshot(root),
+    tracked,
     ignoredTracked: [...ignoredTracked].sort(([a], [b]) => a.localeCompare(b)).map(([path, files]) => ({ path, files: files.sort() })),
   });
   if (free) artifactFree.set(snapshot, free);
@@ -619,7 +622,7 @@ export function createMemorySnapshot(
 
 function snapshotFrom(
   root: string, byRel: Map<string, VfsEntry>,
-  project: Pick<WorkspaceSnapshot, "ig" | "notOurs" | "manifest" | "workspace" | "ignoredTracked">,
+  project: Pick<WorkspaceSnapshot, "ig" | "notOurs" | "manifest" | "workspace" | "ignoredTracked" | "tracked">,
 ): WorkspaceSnapshot {
   const byAbs = new Map<string, VfsEntry>();
   let fileCount = 0;

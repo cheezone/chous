@@ -64,6 +64,8 @@ export default {
     files: "{{count}} files",
     mirrorSame: "{{count}} identical",
     mirrorDifferent: "{{count}} different",
+    mirrorDifferentPaths_one: "{{count}} identical group at different paths",
+    mirrorDifferentPaths_other: "{{count}} identical groups at different paths",
     found: "Smells: {{smells}} · to review: {{reviews}}",
     noIssues: "Nothing smells",
     reason: "({{reason}})",
@@ -87,6 +89,7 @@ export default {
       deprecated: "{{name}} {{version}}, deprecated by its authors on npm: “{{message}}”",
     },
     manifest: {
+      multipleLockfiles: "One project has lockfiles for multiple package managers → choose the package manager used to install the project and keep its lockfile",
       remove: "\"{{field}}\" in a workspace package → {{reason}}",
     },
     workspace: {
@@ -112,8 +115,8 @@ export default {
       dirStyles: "subdirectories with mixed naming styles: {{styles}} ({{examples}}) → choose one of the styles above, rename the outliers, and update their references",
     },
     measure: {
-      longFiles_one: "{{count}} source file over {{lines}} lines or {{kib}} KiB → check whether the file combines responsibilities that can be maintained separately. If it has one job, keep it intact",
-      longFiles_other: "{{count}} source files over {{lines}} lines or {{kib}} KiB → check whether each file combines responsibilities that can be maintained separately. Keep files with one job intact",
+      longFiles_one: "{{count}} code, style, or markup file over {{lines}} lines or {{kib}} KiB → check what the file is for before deciding whether to split it or keep it intact",
+      longFiles_other: "{{count}} code, style, or markup files over {{lines}} lines or {{kib}} KiB → check what each file is for before deciding whether to split it or keep it intact",
       flatDirs_one: "{{count}} directory holds more than {{limit}} source files → if it holds several concerns, group them",
       flatDirs_other: "{{count}} directories hold more than {{limit}} source files each → where one holds several concerns, group them",
       crowdedRoot: "{{count}} files at the root, more than {{limit}}: the root is an entrance → look for files with a clear home, such as topic-specific documentation that belongs in docs/",

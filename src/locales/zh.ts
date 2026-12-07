@@ -65,6 +65,8 @@ export default {
     files: "{{count}} 个文件",
     mirrorSame: "{{count}} 个相同",
     mirrorDifferent: "{{count}} 个不同",
+    mirrorDifferentPaths_one: "{{count}} 组内容相同但路径不同",
+    mirrorDifferentPaths_other: "{{count}} 组内容相同但路径不同",
     found: "臭味 {{smells}} 处 · 待审视 {{reviews}} 处",
     noIssues: "没有臭味",
     reason: "（{{reason}}）",
@@ -88,6 +90,7 @@ export default {
       obsolete: "{{name}}：{{why}} → {{use}}",
     },
     manifest: {
+      multipleLockfiles: "同一个项目留了多个包管理器的锁文件 → 确认项目实际用哪个包管理器安装，保留它的锁文件",
       remove: "工作区包里的 \"{{field}}\" → {{reason}}",
     },
     workspace: {
@@ -113,8 +116,8 @@ export default {
       dirStyles: "子目录命名风格混用：{{styles}}（{{examples}}）→ 从上面列出的风格里选一种，重命名风格不一致的项，并更新引用",
     },
     measure: {
-      longFiles_one: "{{count}} 个源文件超过 {{lines}} 行或 {{kib}} KiB → 先看文件是否混了几个能独立维护的职责。有的话按职责拆分，职责单一就保留",
-      longFiles_other: "{{count}} 个源文件超过 {{lines}} 行或 {{kib}} KiB → 先看文件是否混了几个能独立维护的职责。有的话按职责拆分，职责单一就保留",
+      longFiles_one: "{{count}} 个代码、样式或标记文件超过 {{lines}} 行或 {{kib}} KiB → 先确认文件的用途，再决定是否要拆分或保留",
+      longFiles_other: "{{count}} 个代码、样式或标记文件超过 {{lines}} 行或 {{kib}} KiB → 先确认各文件的用途，再决定是否要拆分或保留",
       flatDirs_one: "{{count}} 个目录平铺了 {{limit}} 个以上源文件 → 如果它管着几件事，按职责分组",
       flatDirs_other: "{{count}} 个目录各自平铺了 {{limit}} 个以上源文件 → 哪个目录管着几件事，就按职责分组",
       crowdedRoot: "根目录有 {{count}} 个文件，超过 {{limit}} 个：根目录是入口 → 先找出已有合适归属的文件，例如把专题文档移到 docs/",

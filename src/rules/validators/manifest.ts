@@ -1,6 +1,7 @@
 import { readText } from "../../fsutil";
 import { resolve } from "node:path";
-import type { ManifestRule, WorkspaceRule } from "../../types";
+import type { LockfilesRule, ManifestRule, WorkspaceRule } from "../../types";
+import { LOCKFILES_BY_MANAGER } from "../../taste/js";
 import type { RuleValidatorContext } from "./types";
 import { issueFromRule } from "./types";
 
@@ -27,6 +28,21 @@ export function checkManifest(rule: ManifestRule, context: RuleValidatorContext)
     label: rule.field,
     message: { key: "issue.manifest.remove", params: { field: rule.field, reason: { t: rule.reason! } } },
     reason: false,
+  }));
+}
+
+export function checkLockfiles(rule: LockfilesRule, { snapshot, rawIssues }: RuleValidatorContext): void {
+  if (!snapshot.manifest.raw || !snapshot.byRel.has("package.json") || snapshot.notOurs.test("package.json")) return;
+  const managers = LOCKFILES_BY_MANAGER.map((names) => names.filter((name) => {
+    const entry = snapshot.byRel.get(name);
+    return entry && !entry.isDir && !snapshot.notOurs.test(name);
+  })).filter((files) => files.length > 0);
+  if (managers.length < 2) return;
+  rawIssues.push(issueFromRule(rule, {
+    path: snapshot.manifest.path,
+    displayPath: "package.json",
+    message: { key: "issue.manifest.multipleLockfiles" },
+    details: { files: managers.flat() },
   }));
 }
 

@@ -55,7 +55,7 @@ if (update) {
   writeFileSync(CLAIMS, `${lines.join("\n")}\n`);
   console.log(`recorded ${lines.length} claims about ${corpus.length} repositories`);
 } else {
-  const before = existsSync(CLAIMS) ? readFileSync(CLAIMS, "utf8").split("\n").filter(Boolean) : [];
+  const before = existsSync(CLAIMS) ? readFileSync(CLAIMS, "utf8").split(/\r?\n/).filter(Boolean) : [];
   const was = new Set(before);
   const now = new Set(lines);
   const gone = before.filter((l) => !now.has(l));

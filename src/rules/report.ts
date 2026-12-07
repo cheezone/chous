@@ -88,9 +88,11 @@ export function detailItems(t: TFunction, issue: Issue): Array<{ text: string; n
   }
   if (Array.isArray(d.dirs)) return (d.dirs as Array<{ path: string; files: number }>).map((f) => ({ text: f.path, note: t("report.files", { count: f.files }) }));
   if (Array.isArray(d.mirrors)) {
-    return (d.mirrors as Array<{ dirs: string[]; same: number; differ: number }>).map((m) => {
+    return (d.mirrors as Array<{ dirs: string[]; same: number; differ: number; differentPaths?: string[][] }>).map((m) => {
       const summary = [t("report.mirrorSame", { count: m.same })];
       if (m.differ > 0) summary.push(t("report.mirrorDifferent", { count: m.differ }));
+      const extra = m.differentPaths?.length;
+      if (extra) summary.push(t("report.mirrorDifferentPaths", { count: extra }));
       return { text: summary.join(" · "), children: m.dirs.map((dir) => `${dir}/`) };
     });
   }

@@ -17,7 +17,11 @@ Sizes and counts only put something up for review; they settle nothing. The numb
 | Files with identical content | 4 KiB and up; agent instructions at any size |
 | One file | 50 MiB and up (a smell) |
 
-`chous --json` gives every fact behind a finding in full: every long file, flat directory, set of directories copying each other (including the files that differ), set of copies, root doc and committed-but-ignored file, untruncated. The human report lists the first few.
+Source sizes and directory counts use a pinned GitHub Linguist catalog of programming and markup extensions. Where an extension is also classified as data or prose, it stays out unless chous already counted it. Notebook containers stay out. Compound extensions such as `.html.erb` count. Binary `.pb` files read for the size check stay out.
+
+`chous --json` gives every fact behind a finding in full: every long file, flat directory, set of directories copying each other (including files that differ and identical files at different relative paths within that set), set of copies, root doc and committed-but-ignored file, untruncated. The human report lists the first few.
+
+The different-path check compares at most 128 candidate files per repository across qualifying directory sets. A set that would exceed the remaining budget keeps its same-path findings.
 
 ## How chous makes sure of a fact
 
@@ -45,6 +49,7 @@ Untracked files are seen as git sees them: what `.gitignore`, `.git/info/exclude
 | Naming styles mixed in one directory | The style of each file name, compared within one language, not one extension (`.ts`, `.js` and `.vue` are one language); subdirectory names too, but only subdirectories holding JavaScript or TypeScript alone (a Python package, a Rust module or a Gradle source set is named by its language or tool); dot directories and `node_modules` are not compared; PascalCase and one-word names fit any style | One directory, one style | Order | Smell |
 | Too many docs at the root | How many docs without a claim to the root sit there | The root is an entrance | Order | Smell |
 | In a monorepo: a dependency on several majors, nested lockfiles, workspace lists that disagree | Versions, file locations, the two lists | One fact, said once | Order | Smell |
+| Lockfiles for multiple package managers in one project | Lockfiles beside the same `package.json` | One installation record per project | Order | Smell |
 | Source files over 1000 lines or 100 KiB (not generated or someone else's) | Lines and bytes; long lines are not skipped | Whether one does too much is the agent's call; never split mechanically | Order | Review |
 | A directory with more than 50 source files laid out flat | The count | Whether to group by responsibility is the agent's call | Order | Review |
 | More than 30 files at the root | The count | The root is an entrance | Order | Review |
@@ -53,6 +58,7 @@ Untracked files are seen as git sees them: what `.gitignore`, `.git/info/exclude
 | Agent instructions (AGENTS.md, CLAUDE.md, GEMINI.md, Copilot's) over 300 lines | The line count | Keep what applies every time | Order | Review |
 | Names against a language's naming rules (file and directory names, or a package declared inside) | The name, and the language's style guide | Name things the language's way | Convention | Smell |
 | Build output, caches and virtual environments, whatever the directory is called | A marker file its tool writes (`CACHEDIR.TAG`, `pyvenv.cfg`, `CMakeCache.txt`, a `.tsbuildinfo`), or a build script | Build output is not committed | Cleanliness | Smell |
+| Committed package-manager command shims | A Git-tracked shell script in `node_modules/.bin/` with a generated target marker | Build output is not committed | Cleanliness | Smell |
 | OS junk, core dumps (ELF core files), `local.properties` | The content the OS or Android Studio wrote | No OS junk or machine settings | Cleanliness | Smell |
 | Files their own tools say not to commit (`.env*.local`, `.idea/workspace.xml`) | The name, and the tool's "do not commit" | Nothing personal or local | Cleanliness | Smell |
 | Files committed although .gitignore ignores them (not empty placeholders, nor a directory's own .gitignore) | The git index and .gitignore say opposite things | Untrack it, or write the exception with `!` | Cleanliness | Smell |

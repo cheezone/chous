@@ -7,7 +7,13 @@ export type JsProject = {
 };
 
 /** Lockfiles: a directory with its own is a project of its own (`frontend/`, `backend/`). */
-export const LOCKFILES = ["package-lock.json", "npm-shrinkwrap.json", "pnpm-lock.yaml", "yarn.lock", "bun.lock", "bun.lockb"];
+export const LOCKFILES_BY_MANAGER = [
+  ["package-lock.json", "npm-shrinkwrap.json"],
+  ["pnpm-lock.yaml"],
+  ["yarn.lock"],
+  ["bun.lock", "bun.lockb"],
+];
+export const LOCKFILES = LOCKFILES_BY_MANAGER.flat();
 
 /**
  * A project inside a test directory is a test's input (bun keeps other tools'
@@ -29,7 +35,7 @@ export function js(project: JsProject = {}): Rule[] {
       { kind: "no", names: [...LOCKFILES, "pnpm-workspace.yaml"], reason: "reason.nestedLockfile", value: "order", source },
       { kind: "manifest", field: "packageManager", reason: "reason.nestedPackageManager", value: "order", source },
     );
-  }
+  } else rules.push({ kind: "lockfiles", value: "order", source });
   rules.push({ kind: "deprecated", value: "modernity", source });
   for (const dep of DEPRECATED) {
     rules.push({ kind: "deps", names: dep.names, use: { t: depAdvice(dep) }, reason: depReason(dep), value: "modernity", source });

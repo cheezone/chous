@@ -121,7 +121,11 @@ function prefixDetails(details: Record<string, unknown>, prefix: string): Record
     if (Array.isArray(items)) out[key] = items.map((item) => ({ ...item, path: at(item.path) }));
   }
   if (Array.isArray(out.docs)) out.docs = out.docs.map(at);
-  if (Array.isArray(out.mirrors)) out.mirrors = out.mirrors.map((m) => ({ ...m, dirs: (m.dirs ?? []).map(at) }));
+  if (Array.isArray(out.mirrors)) out.mirrors = out.mirrors.map((m) => ({
+    ...m,
+    dirs: (m.dirs ?? []).map(at),
+    ...(m.differentPaths ? { differentPaths: m.differentPaths.map((paths: string[]) => paths.map(at)) } : {}),
+  }));
   if (Array.isArray(out.groups)) out.groups = out.groups.map((g) => ({ ...g, files: (g.files ?? []).map(at) }));
   return out;
 }

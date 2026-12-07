@@ -39,6 +39,7 @@ export type Rule =
   | TwinsRule
   | ContractsRule
   | ManifestRule
+  | LockfilesRule
   | WorkspaceRule;
 
 /** Paths (globs) that must not exist. */
@@ -66,6 +67,11 @@ export type DepsRule = RuleBase & {
 export type ManifestRule = RuleBase & {
   kind: "manifest";
   field: string;
+};
+
+/** Lockfiles for multiple package managers in one project. */
+export type LockfilesRule = RuleBase & {
+  kind: "lockfiles";
 };
 
 /** Runtimes and frameworks past their published end of life (each tool's `eol` in src/facts/). */

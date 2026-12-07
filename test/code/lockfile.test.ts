@@ -135,6 +135,46 @@ describe("lockfiles", () => {
   });
 });
 
+describe("lockfile hygiene", () => {
+  it("reports two package-manager lockfiles for one application as a smell", async () => {
+    // OC-editor v0.22.26 documents both install commands and commits both locks next to the same manifest.
+    // https://github.com/nekibud/OC-editor/blob/e7810a921a5a9e5a9b9c4b39e0913c1d660a96c8/README.md#L194
+    // https://github.com/nekibud/OC-editor/tree/e7810a921a5a9e5a9b9c4b39e0913c1d660a96c8
+    // Both synthetic locks resolve the same dependency version to isolate the cost of two lockfiles.
+    const root = mkdtempSync(join(tmpdir(), "chous-dual-lock-"));
+    const packageName = "dual-lock-app";
+    const dependencies = { picocolors: "1.1.1" };
+    writeFileSync(join(root, "package.json"), JSON.stringify({ name: packageName, private: true, dependencies }));
+    writeFileSync(join(root, "README.md"), "# Install\n\nRun `pnpm install` or `npm install`.\n");
+    writeFileSync(join(root, "package-lock.json"), JSON.stringify({
+      name: packageName,
+      lockfileVersion: 3,
+      packages: { "": { name: packageName, dependencies }, "node_modules/picocolors": { version: "1.1.1" } },
+    }));
+
+    expect((await lintWorkspace({ root })).issues.filter(({ verdict }) => verdict === "smell")).toEqual([]);
+
+    writeFileSync(join(root, "pnpm-lock.yaml"), `lockfileVersion: '9.0'
+importers:
+  .:
+    dependencies:
+      picocolors:
+        specifier: 1.1.1
+        version: 1.1.1
+packages:
+  picocolors@1.1.1:
+    resolution: {tarball: https://registry.npmjs.org/picocolors/-/picocolors-1.1.1.tgz}
+snapshots:
+  picocolors@1.1.1: {}
+`);
+    const smells = (await lintWorkspace({ root })).issues.filter(({ verdict }) => verdict === "smell");
+    expect(smells).toMatchObject([{
+      value: "order",
+      details: { files: ["package-lock.json", "pnpm-lock.yaml"] },
+    }]);
+  });
+});
+
 describe("workspace lock lookup", () => {
   it("isolates each importer's direct dependencies for both formats in any query order", () => {
     const dirs = [".", "apps/a", "apps/a-extra", "packages/包"];

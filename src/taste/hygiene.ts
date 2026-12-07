@@ -68,9 +68,6 @@ export const MEASURES = {
   hugeBytes: 50 * 1024 * 1024,
 };
 
-/** Source code, by the extensions compilers and interpreters read. */
-export const SOURCE_FILE = /\.(ts|tsx|mts|cts|js|jsx|mjs|cjs|vue|svelte|astro|py|go|rs|rb|php|java|kt|kts|scala|swift|m|mm|dart|c|h|cc|cpp|cxx|hpp|cs|fs|ex|exs|erl|zig|lua|sh|bash|ps1|sql|r|jl|hs|ml|clj|groovy|gradle)$/i;
-
 /** Signs that a package builds something: a `build` script, or a bundler's config next to package.json. */
 export const BUNDLER_CONFIG = /^(vite|vitest|tsdown|tsup|rollup|rolldown|webpack|esbuild|unbuild|parcel|rspack|rsbuild|svelte|astro|nuxt|next)\.config\.[cm]?[jt]s$|^tsconfig(\.[\w-]+)?\.json$/;
 
