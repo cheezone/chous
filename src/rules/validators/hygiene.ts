@@ -6,6 +6,7 @@ import type { ArtifactsRule, IssueMessage, LeftoverRule, TwinsRule, Verdict } fr
 import type { MessageKey } from "../../i18n";
 import type { RuleValidatorContext } from "./types";
 import { issueFromRule } from "./types";
+import { indexedConflictMarkers } from "../../vfs/git-index";
 import {
   ARTIFACT_DIRS,
   MARKED_OUTPUT,
@@ -191,6 +192,13 @@ export function checkLeftover(rule: LeftoverRule, context: RuleValidatorContext)
       path: context.root, displayPath: "./", message: { key: "issue.leftover.undeclaredSubmodule" },
       details: { files: undeclared },
     }));
+  }
+
+  const conflicts = snapshot.checkout ? [...indexedConflictMarkers(context.root)]
+    .filter(([rel]) => snapshot.tracked?.has(rel) && !snapshot.notOurs.test(rel))
+    .map(([path, line]) => ({ path, line })) : [];
+  if (conflicts.length) {
+    report("./", { key: "issue.leftover.conflictMarkers" }, "review", { files: conflicts });
   }
 
   if (rule.rootDocs && extraDocs.length > ROOT_DOCS_LIMIT) {

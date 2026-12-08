@@ -169,6 +169,45 @@ export function undeclaredSubmodules(root: string, index: Tracked): string[] {
   return [...index.gitlinks].filter((path) => !paths.has(path));
 }
 
+/** Find the first complete conflict block in each indexed text file. */
+export function indexedConflictMarkers(root: string): Map<string, number> {
+  const found = new Map<string, number>();
+  const dir = gitDir(root);
+  const git = gitExecutable();
+  if (!dir || !git) return found;
+  const result = spawnSync(git, [
+    "--no-replace-objects", "--no-optional-locks", "-c", "core.fsmonitor=false",
+    "--git-dir", dir, "--work-tree", root, "grep", "--cached", "--no-recurse-submodules",
+    "--no-textconv", "--full-name", "--no-heading", "--no-break", "--no-column", "--color=never",
+    "-I", "-n", "-z", "-o", "-E", "-e", "^(<{7}[[:blank:]]|={7}[[:space:]]*$|>{7}[[:blank:]])", "--",
+  ], {
+    cwd: root,
+    env: { ...process.env, GIT_NO_LAZY_FETCH: "1", GIT_ALLOW_PROTOCOL: "", GIT_INDEX_FILE: resolve(dir, "index") },
+    encoding: "utf8", timeout: 10_000, maxBuffer: READ_LIMIT, windowsHide: true,
+  });
+  if (result.error || result.status !== 0) return found;
+
+  let previous: string | undefined;
+  const blocks: Array<{ line: number; separated: boolean }> = [];
+  // Git emits path NUL line-number NUL match LF, even for paths containing newlines.
+  for (const [, path, line, marker] of result.stdout.matchAll(/([^\0]+)\0(\d+)\0([<=>])[^\n]*\n/g)) {
+    if (path !== previous) {
+      blocks.length = 0;
+      previous = path;
+    }
+    if (marker === "<") {
+      blocks.push({ line: Number(line), separated: false });
+    } else if (marker === "=") {
+      const block = blocks.at(-1);
+      if (block) block.separated = true;
+    } else {
+      const block = blocks.pop();
+      if (block?.separated && block.line < (found.get(path!) ?? Infinity)) found.set(path!, block.line);
+    }
+  }
+  return found;
+}
+
 /** `excludesFile` in a config file's `[core]` section; the last one wins, as in git. */
 function excludesFileIn(config: string): string | undefined {
   let core = false;

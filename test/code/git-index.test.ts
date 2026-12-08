@@ -30,6 +30,26 @@ const FILES = {
 };
 
 describe("what git tracks", () => {
+  it("reviews complete nested conflict markers from the index, within the repository's scope", async () => {
+    const start = "<".repeat(7);
+    const middle = "=".repeat(7);
+    const end = ">".repeat(7);
+    const block = [start + " HEAD", "ours", middle, "theirs", end + " branch"].join("\n");
+    const root = repo({
+      "indexed.txt": ["header", start + " HEAD", block, middle, end + " outer"].join("\r\n"),
+      "incomplete.txt": [start + " HEAD", middle, start + " nested", end + " nested"].join("\n"),
+      "tests/fixtures/example.txt": block,
+      "worktree.txt": "clean",
+    }, []);
+    writeFileSync(join(root, "indexed.txt"), "clean");
+    writeFileSync(join(root, "worktree.txt"), block);
+    writeFileSync(join(root, "untracked.txt"), block);
+    const { issues } = await lintWorkspace({ root });
+    const markers = issues.filter((issue) => issue.message.key === "issue.leftover.conflictMarkers");
+    expect(markers.map(({ verdict, details }) => [verdict, details]))
+      .toEqual([["review", { files: [{ path: "indexed.txt", line: 2 }] }]]);
+  });
+
   for (const version of [2, 3, 4]) {
     it(`reads index version ${version}`, () => {
       const root = repo(FILES, ["package.json.bak", "build/.DS_Store"], version);

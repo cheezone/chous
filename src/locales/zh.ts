@@ -65,6 +65,7 @@ export default {
     agentHint: "用 `chous manifesto` 查看 agent 该审什么，用 `chous rules` 查看自动检查。本次命令加 `--json` 可读取完整结果。",
     more: "… 另有 {{count}} 个（`--json` 列出全部）",
     lines: "{{lines}} 行 · {{kib}} KiB",
+    atLine: "第 {{line}} 行",
     files: "{{count}} 个文件",
     mirrorSame: "{{count}} 个相同",
     mirrorDifferent: "{{count}} 个不同",
@@ -102,6 +103,7 @@ export default {
     },
     leftover: {
       undeclaredSubmodule: "Git 索引跟踪了子模块，但索引中的 .gitmodules 缺少对应路径声明 → 补回声明，或从索引移除已弃用的子模块记录",
+      conflictMarkers: "Git 索引里有完整的合并冲突标记块 → 核对是否应当保留",
       installer: "源码树里的安装包：git 会永远保留它的每一个版本 → 交给用户的东西放到 Releases",
       executable: "编译好的可执行文件或库 → 如果是本项目构建出来的，放到 Releases；如果是构建要读取的输入，就留着",
       ignoredTracked: ".gitignore 忽略了它，却仍被提交 → 用 `git rm --cached` 取消跟踪，或者用 `!` 规则写明例外",

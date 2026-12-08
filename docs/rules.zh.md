@@ -35,8 +35,18 @@ JSON 输出（`chous --json`）给出每条结果背后的完整事实：所有�
 - 版本只取实际运行的环境：`.nvmrc`、`.node-version`、`.python-version`、`.tool-versions`、项目里任何一个 Dockerfile 的 `FROM`（经过任何镜像仓库，用第一个 `FROM` 之前声明的全局 `ARG` 展开）、GitHub workflow 任务安装的版本或运行它的容器、dev container 的镜像和 features、`volta.node`、框架依赖。框架的声明跨多个大版本时，按与此声明一致的 npm 或 pnpm 锁文件确定版本。CI 矩阵测试的是兼容承诺，和 `engines` 一样，不读。Node 的代号（`lts/gallium`）按官方时间表换算成版本。`engines.node` 是兼容承诺，不是运行环境；只有它声明的范围全部已停止维护时才报，例如 `^16`。
 - 文件的身份靠内容确认，不靠名字：`.DS_Store` 开头的 `Bud1`、Android 写进 `local.properties` 的「绝不能提交」、安装包和可执行文件的文件头、构建工具写下的标记文件。
 - 子模块按路径匹配。HyDE 曾跟踪 `Configs/.config/zsh/ohmyzsh` 却缺少根 `.gitmodules`。Rust 的 `src/doc/book` 有对应声明，即使尚未初始化也符合规则。[HyDE 违例提交](https://github.com/HyDE-Project/HyDE/tree/b074852a5ccb909fb6b35bc7141dc7935270a1ee) · [Rust 的声明](https://github.com/rust-lang/rust/blob/c3f937f30ad170aa6dcb77413cde9c3fa71fda80/.gitmodules)
+- AWS MCP 的 Memory 指南曾把嵌套的冲突块返回给使用者。Deno 的锁文件测试也有完整冲突块，作为测试输入保留。这两种情况都进入待审视。[AWS MCP 固定提交中的指南](https://github.com/awslabs/mcp/blob/253b675b6e565abf0e1f45f1b7244d1b03baa505/src/amazon-bedrock-agentcore-mcp-server/awslabs/amazon_bedrock_agentcore_mcp_server/tools/memory/guide.py#L45) · [Deno 的锁文件测试](https://github.com/denoland/deno/blob/d8c551b5a5b46d8ec3892a91d0364cfcbca2c681/libs/lockfile/lib.rs#L1471)
 - Hadoop 3.4.0 有 14 条仓库相对路径达到长路径阈值，其中一条 `package-info.java` 的路径就有 275 个 UTF-16 码元。同一仓库的根 `pom.xml` 在任何检出位置都只计 7 个码元。[Hadoop 的固定提交](https://github.com/apache/hadoop/tree/bd8b77f398f626bb7791783192ee7a5dfaeec760)
 - 引用别人的话，原话和它的工具放在一起（`src/facts/tools/`），只在收录时核对一次：官方文档改个措辞不是新闻。停止维护的日期由程序从官方数据写入，每周比对一次。
+
+## 哪些检查没有收录
+
+- **符号链接的目标暂时不存在。** 干净克隆后，有些目标会在安装或构建时创建。Cal.com 的 `packages/prisma/.env` 指向 `../../.env`，安装步骤要求开发者从 `.env.example` 创建根目录的 `.env`。 [Cal.com 安装步骤](https://raw.githubusercontent.com/calcom/cal.com/ae027bb70e694e2d2c44569f398d6cbcee0389b1/README.md)
+- **Git 跟踪的符号链接使用绝对路径。** 这条仍是候选。AgentBridge 曾把 `target` 指向一台机器的 `/Volumes/ExtremePro/...`，导致其他机器构建失败。绝对路径写在 Git 里，检查时无需访问目标。 [AgentBridge 提交](https://github.com/agntcy/agentbridge/commit/51072a3900a84d109e0e87055a613c6fd92c4335.patch) · [构建失败报告](https://github.com/agntcy/agentbridge/issues/113)
+- **把完整的合并冲突标记块判为臭味。** 测试和文档也会有完整的标记块，所以当前规则只列为待审视。
+- **靠名字猜文件用途。** 已删除仅凭名称判断备份、工作日志、一次性脚本和 `*.log` 残留的检查，也删除了按单复数或同义词判断目录重复的检查。
+- **同一件事用了几个工具。** 已删除这项检查。项目可以自己决定需要哪些工具。
+- **特定 AI 工具的指令格式和上限。** 已删除这些检查。指令文件仍会参与通用的行数和重复检查。
 
 ## 作用域
 
@@ -56,6 +66,7 @@ JSON 输出（`chous --json`）给出每条结果背后的完整事实：所有�
 | Windows 上无法检出的名字 | 微软文档列出的保留设备名（带扩展名也算）、不允许的字符、以空格或句点结尾 | 仓库在每个系统上都能检出 | 秩序 | 臭味 |
 | 可能需要长路径支持的检出 | 完整仓库扫描时，从 Git 索引读取文件、软链接和子模块路径。从仓库根起算达到 260 个 UTF-16 码元（含分隔符），即使未检出也计入 | Git for Windows 关闭长路径支持时可能检出失败。更短的路径也可能受本机检出目录影响 | 秩序 | 待审视 |
 | 缺少路径声明的子模块 | 完整仓库扫描时，Git 索引有模式为 `160000` 的子模块，而同一索引里的根 `.gitmodules` 缺失或没有对应的 `submodule.<name>.path`。声明无法读取或解析时跳过 | 补回子模块声明，或清理残留记录 | 洁净 | 臭味 |
+| 完整的合并冲突标记块 | 完整仓库扫描时，在 Git 索引的文本中查找按顺序配对的 Git 默认七字符行首标记 `<<<<<<<`、`=======`、`>>>>>>>`，支持嵌套，沿用外部和生成文件的排除范围 | 核对是否为未解决的冲突、测试输入或示例 | 洁净 | 待审视 |
 | 同一目录命名风格混用 | 每个文件名的风格，按语言分开比（不按后缀：`.ts`、`.js`、`.vue` 是同一种语言）；子目录名也比，但只比里面只有 JavaScript/TypeScript 的子目录（Python 包、Rust 模块、Gradle 源集的名字由语言和工具规定）；点开头的目录和 `node_modules` 不比；PascalCase 和单词名不算混用 | 同一目录一种风格 | 秩序 | 臭味 |
 | 根目录文档太多 | 根目录有几份没有位置约定的文档 | 根目录是入口 | 秩序 | 臭味 |
 | monorepo 里一个依赖跨大版本、嵌套 lockfile、两份不一致的 workspace 列表 | 版本号、文件位置、两份列表的内容 | 同一个事实只说一遍 | 秩序 | 臭味 |

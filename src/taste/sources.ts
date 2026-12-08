@@ -40,6 +40,10 @@ export const SOURCES: Partial<Record<MessageKey, Source[]>> = {
   "issue.leftover.undeclaredSubmodule": [
     { url: "https://git-scm.com/docs/gitmodules", check: `${GH}/git/git/master/Documentation/gitmodules.adoc`, quote: "where the submodule is expected to be checked out." },
   ],
+  "issue.leftover.conflictMarkers": [
+    { url: "https://git-scm.com/docs/gitmergeconflicts#markers", check: `${GH}/git/git/master/Documentation/gitmergeconflicts.adoc`, quote: "merge conflict markers `<<<<<<<`, `=======`, and `>>>>>>>`" },
+    { url: "https://github.com/pre-commit/pre-commit-hooks/blob/main/pre_commit_hooks/check_merge_conflict.py", check: `${GH}/pre-commit/pre-commit-hooks/main/pre_commit_hooks/check_merge_conflict.py`, quote: "if line.startswith(pattern):" },
+  ],
   "issue.leak.venv": [
     { url: "https://docs.python.org/3/library/venv.html", check: `${GH}/python/cpython/main/Doc/library/venv.rst`, quote: "Not checked into source control systems such as Git." },
   ],

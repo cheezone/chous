@@ -64,6 +64,7 @@ export default {
     agentHint: "Read `chous manifesto` for the agent's review and `chous rules` for automated checks. Add `--json` to this command for all findings.",
     more: "… and {{count}} more (full list with `--json`)",
     lines: "{{lines}} lines · {{kib}} KiB",
+    atLine: "line {{line}}",
     files: "{{count}} files",
     mirrorSame: "{{count}} identical",
     mirrorDifferent: "{{count}} different",
@@ -101,6 +102,7 @@ export default {
     },
     leftover: {
       undeclaredSubmodule: "Git tracks a submodule with no matching path in the indexed .gitmodules → restore its declaration or remove the obsolete gitlink from the index",
+      conflictMarkers: "The Git index contains complete merge conflict marker blocks → check whether they belong there",
       installer: "an installer in the source tree: git keeps every version of it forever → put what a build hands to users in releases",
       executable: "a compiled executable or library → if this project builds it, put it in releases; if a build reads it, keep it",
       ignoredTracked: "committed although .gitignore ignores it → untrack it with `git rm --cached`, or unignore it with a `!` pattern",
