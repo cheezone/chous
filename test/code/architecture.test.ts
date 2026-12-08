@@ -230,6 +230,22 @@ describe("lint pipeline integration", () => {
 });
 
 describe("workspace versions", () => {
+  it("accepts a wildcard, catalog reference and explicit request for one centrally managed version", async () => {
+    const root = mkdtempSync(join(tmpdir(), "chous-central-version-"));
+    writeFileSync(join(root, "pnpm-workspace.yaml"), [
+      "packages:", "  - apps/*", "catalog:", "  vue: 3.4.38", "overrides:", "  vue: 3.4.38",
+    ].join("\n"));
+    writeFileSync(join(root, "package.json"), JSON.stringify({ name: "root", private: true }));
+    for (const [name, spec] of [["viewer", "*"], ["editor", "catalog:"], ["example", "3.4.38"]] as const) {
+      const dir = join(root, "apps", name);
+      mkdirSync(dir, { recursive: true });
+      writeFileSync(join(dir, "package.json"), JSON.stringify({ name, dependencies: { vue: spec } }));
+    }
+    const { issues, workspacePackages } = await lintWorkspace({ root });
+    expect(workspacePackages).toHaveLength(3);
+    expect(issues.filter((issue) => issue.message.key === "issue.workspace.drift")).toEqual([]);
+  });
+
   it("lists each package once, the major fewer packages are on first", async () => {
     const dir = mkdtempSync(join(tmpdir(), "chous-drift-"));
     const write = (path: string, pkg: object) => {

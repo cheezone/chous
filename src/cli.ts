@@ -12,7 +12,7 @@ import { renderReport, reportToJSON } from "./rules/report";
 import { createColorizer } from "./color";
 import { getT, isLocale, locales, type MessageKey, type TFunction } from "./i18n";
 import { detectSystemLang } from "./runtime";
-import { APP_NAME } from "./constants";
+import { APP_NAME, FEEDBACK_LINKS } from "./constants";
 import { withGitChanges } from "./vfs/git-changes";
 
 const packageJson = JSON.parse(
@@ -23,7 +23,7 @@ const VERSION: string = packageJson.version;
 type HookSubcommand = "after-edit" | "stop" | "install";
 
 type CliOptions = {
-  command: "lint" | "cursor" | "claude" | "scan" | "manifesto";
+  command: "lint" | "cursor" | "claude" | "scan" | "manifesto" | "rules";
   hook?: HookSubcommand;
   cwd: string;
   verbose: boolean;
@@ -36,8 +36,6 @@ type CliOptions = {
   staged?: boolean;
   json?: boolean;
   scanDir?: string;
-  /** `scan`: check every repository below, one report. */
-  scanAll?: boolean;
 };
 
 function detectLangArg(argv: string[]): string | undefined {
@@ -68,17 +66,15 @@ function parseArgs(argv: string[], t: TFunction): CliOptions {
     const a = argv[i];
     if (!a) continue;
 
-    if (a === "cursor" || a === "claude") {
+    if (opts.command === "scan" && !a.startsWith("-")) {
+      if (opts.scanDir !== undefined) throw new Error(t("cli.error.scanTarget"));
+      opts.scanDir = a;
+    } else if (a === "cursor" || a === "claude") {
       opts.command = a;
       if (isHookSubcommand(argv[i + 1])) opts.hook = argv[++i] as HookSubcommand;
     } else if (a === "scan") {
       opts.command = "scan";
-      const next = argv[i + 1];
-      if (next && !next.startsWith("-")) {
-        opts.scanDir = next;
-        i++;
-      }
-    } else if (a === "manifesto") opts.command = "manifesto";
+    } else if ((a === "manifesto" || a === "rules") && opts.command === "lint" && !filePaths.length) opts.command = a;
     else if (a === "--staged") opts.staged = true;
     else if (a === "--changed") opts.changed = true;
     else if (a.startsWith("--changed=")) opts.changed = a.slice("--changed=".length) || true;
@@ -109,28 +105,28 @@ function parseArgs(argv: string[], t: TFunction): CliOptions {
 }
 
 function printHelp(t: TFunction): void {
-  // Pad by display width: CJK characters take two columns.
-  const width = (text: string) => [...text].reduce((n, ch) => n + (ch.codePointAt(0)! > 0x2e80 ? 2 : 1), 0);
-  const row = (left: string, key: MessageKey) => `  ${left}${" ".repeat(Math.max(1, 21 - width(left)))}${t(key)}`;
+  const row = (command: string, key: MessageKey) => `  ${command.padEnd(22)}${t(key)}`;
   console.log([
     `${APP_NAME} ${VERSION} — ${t("cli.help.tagline")}`,
     "",
     t("cli.help.commands"),
-    row(t("cli.help.noCommand"), "cli.help.lintCmdDesc"),
-    row("scan [dir]", "cli.help.scanCmdDesc"),
-    row("manifesto", "cli.help.manifestoCmdDesc"),
-    row("cursor install", "cli.help.installCursorHookDesc"),
-    row("claude install", "cli.help.installClaudeHookDesc"),
+    row("chous", "cli.help.lintCmdDesc"),
+    row("chous scan [dir]", "cli.help.scanCmdDesc"),
+    row("chous manifesto", "cli.help.manifestoCmdDesc"),
+    row("chous rules", "cli.help.rulesCmdDesc"),
+    row("chous --json", "cli.help.jsonHint"),
+    row("chous cursor install", "cli.help.installCursorHookDesc"),
+    row("chous claude install", "cli.help.installClaudeHookDesc"),
     "",
     t("cli.help.options"),
     row("-v, --verbose", "cli.help.verboseHint"),
     row("-l, --lang <code>", "cli.help.langHint"),
-    row("--json", "cli.help.jsonHint"),
     row("--changed[=<ref>]", "cli.help.changedHint"),
     row("--staged", "cli.help.stagedHint"),
     row("--no-color", "cli.help.noColorHint"),
     row("-h, --help", "cli.help.helpHint"),
     "",
+    t("report.feedback", FEEDBACK_LINKS),
   ].join("\n"));
 }
 
@@ -240,8 +236,7 @@ async function lintSelection(opts: CliOptions, t: TFunction) {
   }
   const relevantDirs = opts.filePaths?.length ? relevantDirsFor(opts.cwd, opts.filePaths) : undefined;
   // A folder of repositories: each is checked as git sees it, with its own index and ignore rules.
-  // `scan` asks for every repository below, even inside one.
-  const below = relevantDirs ? undefined : opts.scanAll ? findGitRepos(opts.cwd).filter((r) => r !== resolve(opts.cwd)) : reposBelow(opts.cwd);
+  const below = relevantDirs ? undefined : opts.command === "scan" ? findGitRepos(opts.cwd).filter((r) => r !== resolve(opts.cwd)) : reposBelow(opts.cwd);
   return below?.length ? lintRepos(opts.cwd, below) : lintWorkspace({ root: opts.cwd, relevantDirs });
 }
 
@@ -311,16 +306,16 @@ async function main() {
     return;
   }
 
-  if (opts.command === "manifesto") {
+  if (opts.command === "manifesto" || opts.command === "rules") {
     // docs/ sits next to dist/ in the package and next to src/ in the repository.
-    const file = lang.startsWith("zh") ? "manifesto.zh.md" : "manifesto.md";
-    console.log(readFileSync(new URL(`../docs/${file}`, import.meta.url), "utf8"));
+    const file = opts.command + (lang.startsWith("zh") ? ".zh.md" : ".md");
+    process.stdout.write(readFileSync(new URL(`../docs/${file}`, import.meta.url), "utf8"));
     return;
   }
 
   if (opts.command === "scan") {
     // The same report as a plain run, repository by repository: --json keeps every fact (details, key, sources).
-    process.exitCode = await runLint({ ...opts, cwd: resolve(opts.cwd, opts.scanDir ?? "."), scanAll: true }, getT(lang).t);
+    process.exitCode = await runLint({ ...opts, cwd: resolve(opts.cwd, opts.scanDir ?? ".") }, getT(lang).t);
     return;
   }
 

@@ -37,9 +37,9 @@ const EXPECTED: Record<string, Array<[string, string]>> = {
   ],
   js: [["mixed naming styles", "src/"]],
   monorepo: [
-    ["zod is on major versions 3, 4", "packages/ui/package.json"],
-    ["zod is on major versions 3, 4", "package.json"],
-    ["zod is on major versions 3, 4", "apps/web/package.json"],
+    ["Workspace manifests request different majors of zod (3, 4)", "packages/ui/package.json"],
+    ["Workspace manifests request different majors of zod (3, 4)", "package.json"],
+    ["Workspace manifests request different majors of zod (3, 4)", "apps/web/package.json"],
     ["a package-local lockfile or workspace file", "apps/web/pnpm-lock.yaml"],
   ],
 };
@@ -65,7 +65,7 @@ describe("fixtures that match the taste", () => {
       const r = runCli(resolve(FIXTURES, "pass", name));
       if (r.code !== 0) console.log(r.stdout, r.stderr);
       expect(r.code).toBe(0);
-      expect(r.stdout).toContain("Nothing smells");
+      expect(r.stdout).toContain("No findings from chous's automated checks");
     });
   }
 });

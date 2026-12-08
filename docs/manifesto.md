@@ -6,6 +6,16 @@ chous checks a repository's taste: whether it is clean, orderly, and built on th
 
 There is one taste. It cannot be configured or switched off. chous has the right to point out ugliness; you have the right to keep it.
 
+## Who checks what in a repository review?
+
+- **chous checks facts you can verify in the repository.** Git still tracks an ignored file, for example, or the project's runtime has reached its published end of life. Run `chous rules` for this version's checks and their evidence. Run `chous --json` for the findings in this directory.
+- **Specialist tools check the code and configuration they understand.** For unused variables, run the project's configured linter, such as ESLint. To find out which configuration takes effect, use that tool's diagnostics or the docs for the installed version. Run these checks separately.
+- **The agent judges purpose and trade-offs.** chous can list two byte-identical files. To decide whether to merge them, read their callers and check whether the files need to ship independently. Even when the report is empty, review the source, documentation and callers against the tastes below.
+
+**When does a problem in an old project warrant a chous rule?** Check `chous rules` first. If an existing check missed a case, give the path, the conditions it meets and the scan result. For a new rule, name the observable fact and the taste it violates. Give a real example that should be reported and one that should pass. Would the rule still hold if nobody maintained chous for three years? If the answer depends on how the project uses the code, take that judgment to the project maintainer. If a specialist tool already diagnoses it, share that diagnostic with the maintainer.
+
+The same taste applies in ecosystems chous has yet to cover. When a dependency's authors end support for a release, that matters in any language. If the project identifies the version and the authors document the event, report the coverage gap even if chous cannot read that manifest yet. [Open an issue](https://github.com/cheezone/chous/issues/new) · [Submit a PR](https://github.com/cheezone/chous/compare)
+
 ## Four tastes
 
 ### Modernity
@@ -51,8 +61,8 @@ These are not degrees of badness but degrees of knowledge. There are no errors, 
 ## What chous does not do
 
 - It does not punish what is missing: no tests, no CI, no license. chous looks only at the choices you made.
-- Line counts, sizes and file counts settle nothing: past chous's stance they are only a reason to look. Whether responsibilities have piled up is the agent's call, and it **must not split files mechanically**.
-- It does not read the words in a name. A rule that has to guess again in every language is not a fact. Only names a tool or the operating system defines count, and only with content to confirm them.
+- Source file lengths and directory file counts can prompt a review. The agent judges whether responsibilities have piled up and **must not split files mechanically**.
+- chous does not infer purpose from the words in a name. Two names differing only in case can be compared directly. Identifying an OS junk file by name requires the name the OS uses and the contents to confirm it.
 - It adds no exceptions to suit a project.
 - It does not collect knowledge that moves. A rule that would stop holding after three years without upkeep does not belong: apart from end of life and declared deprecation, a rule that needs a particular software's name and version is not collected.
 - It does not go online, call an AI or need a key.
@@ -64,7 +74,6 @@ Some taste needs the code read and understood. That is not written into chous's 
 - Whether a long file chous lists carries too many responsibilities. Its line count is only a reason to look; a compiler's code generator is large for good reason. **Do not split a file mechanically to bring its line count down**: one file per responsibility, not one file per thousand lines.
 - Whether a flat directory chous lists should be grouped by responsibility.
 - Which of the identical files chous lists are needed (an icon per screen density) and which were pasted.
-- Whether a tool's config is out of date, misplaced or shadowed by another: read the tool's current docs, or run its own diagnostics.
 - Languages mixed without reason: one responsibility written in two languages, or a new language brought in for a sliver of functionality.
 - Old implementations kept in comments: history belongs to version control.
 - Compatibility, adapter and forwarding layers that nothing calls any more.
@@ -72,7 +81,5 @@ Some taste needs the code read and understood. That is not written into chous's 
 - Generated code committed without the means to generate it.
 - Dispatch records, task reports, delivery notes and per-version release notes piled up in the source and docs: once the work is done, its story is in pull requests and the changelog. The agent can read them and decide which still belong.
 - Whether a file is still of use: a work log, a hand-made backup, a one-off script, whether `plugin/` and `plugins/` are one thing. chous does not read the words in names; an agent can read the files and decide whether they go in docs/, in a pull request, or away.
-
-`chous manifesto` prints this document and `chous --json` prints every finding as data, so an agent can read the taste first and then review the whole repository, not only what chous listed.
 
 What chous checks, its numbers and its evidence: [chous's rules](rules.md).

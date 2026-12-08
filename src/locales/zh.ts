@@ -9,11 +9,11 @@ export default {
   cli: {
     help: {
       tagline: "有主见的品味检查器，没有配置。",
-      noCommand: "（不带命令）",
       commands: "命令：",
-      lintCmdDesc: "检查当前目录",
-      scanCmdDesc: "找出目录下的 git 仓库，逐个检查",
-      manifestoCmdDesc: "输出 chous 的品味宣言（给你和你的 agent 看）",
+      lintCmdDesc: "检查当前目录。在多个仓库的上级目录运行时，合并各仓库的结果。",
+      scanCmdDesc: "在指定目录（默认当前目录）运行同一套检查。多个仓库合并为一份报告。",
+      manifestoCmdDesc: "审查仓库从这里开始。读宣言，了解 chous、专用工具和 agent 各查什么。",
+      rulesCmdDesc: "提规则前，查本版本的自动检查、阈值和证据。",
       installCursorHookDesc: "安装 Cursor hooks，自动检查",
       installClaudeHookDesc: "安装 Claude Code hooks，自动检查",
       options: "选项：",
@@ -26,6 +26,7 @@ export default {
       helpHint: "显示帮助",
     },
     error: {
+      scanTarget: "chous scan [dir] 只接受一个目标目录。",
       hookSettings: "安装钩子失败，请检查 {{path}} 的 JSON、钩子结构和读写权限。",
       missingLangValue: "缺少 --lang 参数值（仅支持：{{supported}}）",
       unsupportedLang: "不支持的语言：{{code}}（仅支持：{{supported}}）",
@@ -59,8 +60,9 @@ export default {
     review: "待审视（判断）：",
   },
   report: {
-    agentHint: "交给 agent：`chous claude install`，或让它运行 `chous manifesto` 和 `chous --json`。",
-    more: "… 另外 {{count}} 个（`chous --json` 有完整列表）",
+    feedback: "提 Issue  {{issue}}\n提交 PR   {{pullRequest}}",
+    agentHint: "用 `chous manifesto` 查看 agent 该审什么，用 `chous rules` 查看自动检查。本次命令加 `--json` 可读取完整结果。",
+    more: "… 另有 {{count}} 个（`--json` 列出全部）",
     lines: "{{lines}} 行 · {{kib}} KiB",
     files: "{{count}} 个文件",
     mirrorSame: "{{count}} 个相同",
@@ -68,7 +70,7 @@ export default {
     mirrorDifferentPaths_one: "{{count}} 组内容相同但路径不同",
     mirrorDifferentPaths_other: "{{count}} 组内容相同但路径不同",
     found: "臭味 {{smells}} 处 · 待审视 {{reviews}} 处",
-    noIssues: "没有臭味",
+    noIssues: "chous 的自动检查没有发现问题",
     reason: "（{{reason}}）",
     advice: "建议：",
     source: "参考：{{url}}",
@@ -94,7 +96,7 @@ export default {
       remove: "工作区包里的 \"{{field}}\" → {{reason}}",
     },
     workspace: {
-      drift: "{{name}} 同时用了大版本 {{majors}}：每个都会被装一份 → 先确认这些包能共用哪个主版本，再更新上面列出的 `package.json`，重新生成锁文件",
+      drift: "工作区各包声明的 {{name}} 主版本不同（{{majors}}） → 先核对根目录的版本约束和锁文件，再决定如何统一列出的声明",
       listsDiffer: "package.json 写的是 {{json}}，pnpm-workspace.yaml 写的是 {{yaml}}：同一件事说了两遍，而且两遍不一样 → 先确认工作区该包含哪些包，再对齐两个文件里的匹配规则",
     },
     leftover: {

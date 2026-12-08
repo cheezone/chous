@@ -27,14 +27,16 @@
 
 _/tʃoʊs/_
 
-Chous 是一个有主见的品味检查器：**能跑，但还是臭。** 它不管你的代码对不对，只管你的仓库干不干净、有没有秩序、用的东西烂没烂。AI 很会创造东西，却不负责收拾：迁移工具后留下旧配置，做完一件事留下五份总结，修一个 bug 留下三个临时脚本。Chous 把这些臭味指出来，交给你或你的 agent 去收拾。
+Chous 是一个有主见的品味检查器：**能跑，但还是臭。** 它查仓库干不干净、有没有秩序、用的东西烂没烂。Git 还跟踪着已经忽略的文件，chous 能指出来。迁移后留下的脚本是否还有人用，要让 agent 去读调用方。
 
 没有配置，没有预设，也没有插件。品味就是工具本身，像 `gofmt` 一样。完整的立场写在 [宣言](docs/manifesto.zh.md) 里。
 
 \* *chous* 来自中文「抽丝」：抽丝剥茧，理清头绪。
 
 ```bash
-npx chous
+npx chous manifesto       # 先读宣言，了解 chous、专用工具和 agent 各查什么
+npx chous                 # 在项目根目录运行，查看自动检查的结果
+npx chous scan ../repos   # 从别处指定目录，检查同样的规则，多个仓库合并报告
 ```
 
 ### 输出
@@ -97,12 +99,24 @@ npx chous
 
 臭味 8 处 · 待审视 2 处
 只看品味：不检查正确性、安全和测试。
-交给 agent：`chous claude install`，或让它运行 `chous manifesto` 和 `chous --json`。
+用 `chous manifesto` 查看 agent 该审什么，用 `chous rules` 查看自动检查。本次命令加 `--json` 可读取完整结果。
 ```
 
 ### 交给 agent
 
-chous 只列事实；决定怎么处理、动手处理，是 agent 的事。两种交法：
+审查老项目时，可以把下面这段直接交给 agent。
+
+```text
+读 npx chous manifesto，再在项目根目录运行 npx chous --json。
+逐条看待审视项，也到清单之外读源码、文档和调用方。给每个判断附上路径和依据。
+代码或配置问题用项目已有的专用工具核对。需要理解用途的，写成给项目的建议。
+怀疑 chous 漏报时，先查 npx chous rules。写明已有规则漏了什么，或哪种清单尚未覆盖。
+如果建议新增规则，给出可重复检查的证据，以及应该报和应该保留的真实例子。
+```
+
+向 chous 反馈漏报、误报或覆盖缺口，可以[提 Issue](https://github.com/cheezone/chous/issues/new)。已有修复可以[提交 PR](https://github.com/cheezone/chous/compare)。
+
+日常开发还可以安装钩子，或直接让 agent 整理仓库。
 
 - **钩子**：`npx chous claude install`（或 `cursor install`）。agent 每次停下时 chous 自动运行，交给它一份摘要：最多 40 条结果，每条最多 50 个位置。超出时摘要会写明还剩多少，完整清单在 `chous --json` 里。
 - **一句提示词**，任何 agent 都能用：
@@ -133,7 +147,7 @@ chous 只列事实；决定怎么处理、动手处理，是 agent 的事。两�
 
 每项检查看什么、立场值是多少、凭什么：见 [chous 的规则](docs/rules.zh.md)。chous 认识的少数具体工具：见 [chous 知道什么](docs/facts.zh.md)，由注册表生成。
 
-不检查缺失（没有测试、没有 CI、没有许可证都不报）；行数、体积、文件数量只会让东西进入待审视，从不定性；也不检查正确性和安全；不读名字里的词，`FIXES_SUMMARY.md`、`index.ts.bak` 交给你的 agent 判断。别人的代码和测试数据不查：工具规定的名字（`node_modules/`、`vendor/`、`testdata/`、`__snapshots__/`、`tests/fixtures/`），以及 `.gitattributes` 里标了 `linguist-vendored` 或 `linguist-generated` 的路径，什么语言的目录名都行；`tests/`、`examples/` 是你自己的代码，照常检查。
+不检查缺失（没有测试、没有 CI、没有许可证都不报）；源文件过长、目录里平铺的源文件过多，会进入待审视；也不检查正确性和安全；不读名字里的词，`FIXES_SUMMARY.md`、`index.ts.bak` 交给你的 agent 判断。别人的代码和测试数据不查：工具规定的名字（`node_modules/`、`vendor/`、`testdata/`、`__snapshots__/`、`tests/fixtures/`），以及 `.gitattributes` 里标了 `linguist-vendored` 或 `linguist-generated` 的路径，什么语言的目录名都行；`tests/`、`examples/` 是你自己的代码，照常检查。
 
 每一条引用别人说法的原因都附有来源：加 `--verbose` 会在每条结果下面显示出处，加 `--json` 会以数据形式给出。每周有一个任务核对每个停止维护日期和官方数据是否一致；`pnpm run corpus` 会把 chous 对 87 个真实仓库说的每一句话和[已记录的结论](test/corpus.claims.txt)比对。
 
@@ -146,6 +160,7 @@ npx chous                 # 检查当前目录
 npx chous src/a.ts src/b.ts # 按显式文件路径划定检查范围
 npx chous --json          # 以数据形式输出所有结果，给 agent 用
 npx chous manifesto       # 输出品味宣言，给 agent 读完再审视整个仓库
+npx chous rules           # 查看本版本的自动检查、阈值和证据
 npx chous claude install  # 在 Claude Code hooks 里运行 chous
 npx chous cursor install  # 在 Cursor hooks 里运行 chous
 npx chous scan .          # 找出目录下的 git 仓库，逐个检查

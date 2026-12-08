@@ -133,7 +133,7 @@ export function checkWorkspace(rule: WorkspaceRule, context: RuleValidatorContex
   }
 
   for (const [name, byMajor] of majors) {
-    // Different majors can never resolve to one copy; same-major ranges usually do.
+    // These are requests in manifests. Root overrides can change the resolved versions.
     if (byMajor.size < 2) continue;
     // The odd ones out first: the major fewer packages are on is the one a person looks for.
     const groups = [...byMajor].sort(([a, x], [b, y]) => x.size - y.size || Number(a) - Number(b));

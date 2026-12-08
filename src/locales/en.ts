@@ -8,11 +8,11 @@ export default {
   cli: {
     help: {
       tagline: "an opinionated taste linter. No config.",
-      noCommand: "(no command)",
       commands: "Commands:",
-      lintCmdDesc: "Lint the current directory",
-      scanCmdDesc: "Find git repos below a directory and lint each",
-      manifestoCmdDesc: "Print the taste chous stands for (for you and your agent)",
+      lintCmdDesc: "Check the current directory. In a folder of repositories, combine their findings.",
+      scanCmdDesc: "Run the same checks in dir (default .), with one report across repositories found there.",
+      manifestoCmdDesc: "Start here for a review. Read what chous, specialist tools and the agent each check.",
+      rulesCmdDesc: "Look up this version's checks, thresholds and evidence before proposing a rule.",
       installCursorHookDesc: "Install Cursor hooks for automatic linting",
       installClaudeHookDesc: "Install Claude Code hooks for automatic linting",
       options: "Options:",
@@ -25,6 +25,7 @@ export default {
       helpHint: "Show help",
     },
     error: {
+      scanTarget: "Use chous scan [dir] with a single directory.",
       hookSettings: "Could not install hooks. Check the JSON, hook structure and permissions in {{path}}.",
       missingLangValue: "Missing value for --lang (supported: {{supported}})",
       unsupportedLang: "Unsupported language: {{code}} (supported: {{supported}})",
@@ -58,8 +59,9 @@ export default {
     review: "To review (decide):",
   },
   report: {
-    agentHint: "Hand it to an agent: `chous claude install`, or have it run `chous manifesto` and `chous --json`.",
-    more: "… and {{count}} more (`chous --json` lists all)",
+    feedback: "Open an issue  {{issue}}\nSubmit a PR    {{pullRequest}}",
+    agentHint: "Read `chous manifesto` for the agent's review and `chous rules` for automated checks. Add `--json` to this command for all findings.",
+    more: "… and {{count}} more (full list with `--json`)",
     lines: "{{lines}} lines · {{kib}} KiB",
     files: "{{count}} files",
     mirrorSame: "{{count}} identical",
@@ -67,7 +69,7 @@ export default {
     mirrorDifferentPaths_one: "{{count}} identical group at different paths",
     mirrorDifferentPaths_other: "{{count}} identical groups at different paths",
     found: "Smells: {{smells}} · to review: {{reviews}}",
-    noIssues: "Nothing smells",
+    noIssues: "No findings from chous's automated checks",
     reason: "({{reason}})",
     advice: "help: ",
     source: "source: {{url}}",
@@ -93,7 +95,7 @@ export default {
       remove: "\"{{field}}\" in a workspace package → {{reason}}",
     },
     workspace: {
-      drift: "{{name}} is on major versions {{majors}}: each gets installed → check which major version these packages can share, then update the listed `package.json` files and regenerate the lockfile",
+      drift: "Workspace manifests request different majors of {{name}} ({{majors}}) → check the root version policy and lockfile before aligning the listed declarations",
       listsDiffer: "package.json lists {{json}}, pnpm-workspace.yaml lists {{yaml}}: one fact said twice, and the two disagree → decide which packages belong in the workspace, then align the patterns in both files",
     },
     leftover: {

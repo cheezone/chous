@@ -2,9 +2,15 @@
 
 [The manifesto](manifesto.md) says what chous stands for; this document says what it checks and on what evidence. The numbers and lists here may be adjusted; the manifesto stays. The little chous knows about named software (end-of-life schedules, deprecations, a language's naming rules) is in [what chous knows](facts.md), generated from the registry.
 
+## Dependency coverage
+
+Modernity covers dependencies deprecated by their authors and releases past their published support period. A newer release alone tells you nothing about support for the old one. Today chous reads deprecation notices for direct dependencies from npm and pnpm lockfiles and checks support dates for the frameworks it knows. Maven POM dependencies are a coverage gap. For a Java example, include the artifact coordinates, effective version and official notice. [Open an issue](https://github.com/cheezone/chous/issues/new) · [Submit a PR](https://github.com/cheezone/chous/compare)
+
+The workspace major-version check compares explicit requests for the same external dependency across workspace manifests. A `*` range accepts a specific version, and `catalog:` refers to a shared range. A root override can select one version for all the members that request `*`. To find out how many majors actually resolved, check the lockfile entries for those workspace members.
+
 ## The stance
 
-Sizes and counts only put something up for review; they settle nothing. The numbers are chous's stance, not a measure of quality: in 87 real repositories (`test/corpus.json`) they pick out the tail of the distribution.
+Long source files and crowded directories prompt review. The table also gives the thresholds at which chous reports a smell for root documents or a single large file. These numbers express chous's taste and fall in the tail of the distribution across 87 real repositories (`test/corpus.json`).
 
 | Check | Stance |
 |---|---|

@@ -121,6 +121,35 @@ describe("cli", () => {
     const r = runCli(["-l", "en"]);
     expect(r.code).toBe(0);
     expect(r.stdout).toContain("Taste: base · js");
+    expect(r.stdout).toContain("chous manifesto");
+    expect(r.stdout).toContain("chous rules");
+  });
+
+  it.each(["en", "zh"])("makes the review guides discoverable in %s", (lang) => {
+    const help = runCli(["--help", "-l", lang]);
+    expect(help.code).toBe(0);
+    expect(help.stdout).toContain("chous scan [dir]");
+    const data = runCli(["--json", "-l", lang]);
+    expect(data.code).toBe(0);
+    const { guides, feedback, findings } = JSON.parse(data.stdout);
+    expect(findings).toEqual([]);
+    expect(feedback).toEqual({
+      issue: "https://github.com/cheezone/chous/issues/new",
+      pullRequest: "https://github.com/cheezone/chous/compare",
+    });
+    const report = runCli(["-l", lang]).stdout;
+    for (const url of [feedback.issue, feedback.pullRequest]) {
+      expect(help.stdout).toContain(url);
+      expect(report).toContain(url);
+    }
+    for (const doc of ["manifesto", "rules"]) {
+      expect(help.stdout).toContain(`chous ${doc}`);
+      expect(guides[doc]).toBe(`chous ${doc}`);
+      const result = runCli([doc, "-l", lang]);
+      expect(result.code).toBe(0);
+      const name = doc + (lang === "zh" ? ".zh.md" : ".md");
+      expect(result.stdout).toBe(readFileSync(join(PROJECT_ROOT, "docs", name), "utf8"));
+    }
   });
 
   it("speaks Chinese", () => {
@@ -277,6 +306,7 @@ describe("a folder of repositories", () => {
       expect(result.stderr).toContain(target);
       expect(result.stdout).toBe("");
     }
+    expect(runCli(["scan", "--json", ".", "extra"]).code).toBe(2);
   });
 
   it("checks each repository as git sees it, in one report", async () => {
@@ -358,6 +388,9 @@ describe("a folder of repositories", () => {
     writeFileSync(join(root, "b.woff"), "x".repeat(5000));
     const reference = runCli(["-l", "en", "--json"], dir);
     const report = JSON.parse(reference.stdout);
+    const fromElsewhere = runCli(["scan", "--json", "-l", "en", dir]);
+    expect(fromElsewhere.code).toBe(reference.code);
+    expect(JSON.parse(fromElsewhere.stdout)).toEqual(report);
     for (const target of [[], ["."], [dir]]) {
       for (const args of [["--json", "-l", "en", "scan", ...target], ["scan", ...target, "-l", "en", "--json"]]) {
         const run = runCli(args, dir);

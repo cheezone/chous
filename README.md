@@ -27,14 +27,16 @@
 
 _/tʃoʊs/_
 
-Chous is an opinionated taste checker: **it works, it still stinks.** It does not care whether your code is correct, only whether your repository is clean, orderly, and built on things that have not rotted. AI is good at making things and bad at cleaning up: it migrates a tool and leaves the old config, finishes a task and leaves five summaries, fixes a bug and leaves three scratch scripts. Chous points the smells out, for you or your agent to clean up.
+Chous is an opinionated taste checker: **it works, it still stinks.** It checks whether a repository is clean, orderly, and built on things that have not rotted. Chous can tell when Git still tracks an ignored file. To find out whether anyone still uses a script left over from a migration, an agent needs to read its callers.
 
 There is no config, no preset and no plugin. The taste is the tool, like `gofmt`. The whole stance is in [the manifesto](docs/manifesto.md).
 
 \* *chous* comes from Chinese「抽丝」(chōu sī): to draw out silk threads, to untangle.
 
 ```bash
-npx chous
+npx chous manifesto       # read what chous, specialist tools and the agent each check
+npx chous                 # run in the project root for automated findings
+npx chous scan ../repos   # choose a directory from elsewhere, same checks, one combined report
 ```
 
 ### Output
@@ -101,12 +103,24 @@ To review 2  chous knows the fact, not the purpose. You or your agent decide.
 
 Smells: 8 · to review: 2
 Taste only: correctness, security and tests are not checked.
-Hand it to an agent: `chous claude install`, or have it run `chous manifesto` and `chous --json`.
+Read `chous manifesto` for the agent's review and `chous rules` for automated checks. Add `--json` to this command for all findings.
 ```
 
 ### With an agent
 
-chous lists facts; deciding what to do about them, and doing it, is an agent's job. Two ways to hand it over:
+For a review of an old project, give the agent this prompt.
+
+```text
+Read npx chous manifesto, then run npx chous --json in the project root.
+Inspect each review item. Also read source, docs and callers beyond the list. Give a path and evidence for each judgment.
+Use the project's specialist tools for code and config diagnostics. Send judgments about purpose to the project maintainer.
+If chous seems to have missed something, read npx chous rules. Identify the check that missed the evidence or the manifest format it cannot read yet.
+For a new rule, describe a repeatable check and give real examples of what should be reported and what should pass.
+```
+
+Report missed findings, false positives and coverage gaps to chous. [Open an issue](https://github.com/cheezone/chous/issues/new) · [Submit a PR](https://github.com/cheezone/chous/compare)
+
+For day-to-day cleanup, you can install hooks or give the agent a cleanup prompt.
 
 - **Hooks**: `npx chous claude install` (or `cursor install`). Whenever the agent stops, chous runs and hands it a summary: up to 40 findings, up to 50 places each. Past that, the summary says how many are left, and `chous --json` has every one.
 - **A prompt**, in any agent:
@@ -137,7 +151,7 @@ There are no errors, warnings or hints, and no score. Smells make chous exit non
 
 What each check looks at, its numbers and its evidence: [chous's rules](docs/rules.md). The few named tools it knows: [what chous knows](docs/facts.md), generated from the registry.
 
-Nothing missing is reported (no tests, no CI, no license); a line count, size or file count only ever puts something up for review, never settles it; neither correctness nor security is checked; and the words in a name are never read: `FIXES_SUMMARY.md` or `index.ts.bak` is for your agent to judge. Other people's code and test data are skipped under the names their tools define (`node_modules/`, `vendor/`, `testdata/`, `__snapshots__/`, `tests/fixtures/`) or wherever `.gitattributes` says `linguist-vendored` or `linguist-generated`, in any language; `tests/` and `examples/` are your own code and are checked.
+Nothing missing is reported (no tests, no CI, no license); long source files and crowded directories prompt review; neither correctness nor security is checked; and the words in a name are never read: `FIXES_SUMMARY.md` or `index.ts.bak` is for your agent to judge. Other people's code and test data are skipped under the names their tools define (`node_modules/`, `vendor/`, `testdata/`, `__snapshots__/`, `tests/fixtures/`) or wherever `.gitattributes` says `linguist-vendored` or `linguist-generated`, in any language; `tests/` and `examples/` are your own code and are checked.
 
 Every reason that rests on someone else's word links to it: `--verbose` shows the source under each finding, `--json` gives them as data. A weekly job checks that every end-of-life date still matches its makers' data, and `pnpm run corpus` checks every claim chous makes about 87 real repositories against [the recorded claims](test/corpus.claims.txt).
 
@@ -150,6 +164,7 @@ npx chous                 # check the current directory
 npx chous src/a.ts src/b.ts # scope the scan by explicit file paths
 npx chous --json          # every finding as data, for agents
 npx chous manifesto       # print the manifesto, for an agent to read before reviewing the repo
+npx chous rules           # show this version's automated checks, thresholds and evidence
 npx chous claude install  # run chous in Claude Code hooks
 npx chous cursor install  # run chous in Cursor hooks
 npx chous scan .          # find git repos below a directory and lint each

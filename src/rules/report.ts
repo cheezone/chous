@@ -1,7 +1,7 @@
 import type { Issue, IssueMessage, LintResult, Value } from "../types";
 import type { Colorizer } from "../color";
 import type { TFunction } from "../i18n";
-import { APP_NAME } from "../constants";
+import { APP_NAME, FEEDBACK_LINKS } from "../constants";
 import { sourcesFor } from "../taste/sources";
 
 const ANSI_RE = new RegExp(`${String.fromCharCode(27)}\\[[0-9;]*m`, "g");
@@ -236,7 +236,8 @@ export function renderReport(
       : t("report.found", { smells: smells.length ? c.smell(String(smells.length)) : "0", reviews: reviews.length ? c.review(String(reviews.length)) : "0" }),
   );
   lines.push(c.dim(t("report.scope")));
-  if (result.issues.length) lines.push(code(t("report.agentHint"), c.dim));
+  lines.push(code(t("report.agentHint"), c.dim));
+  lines.push(c.dim(t("report.feedback", FEEDBACK_LINKS)));
 
   lines.push("", c.dim(t("meta.taste", { names: result.tastes.join(" · ") })));
   if (result.workspacePackages?.length) {
@@ -274,6 +275,8 @@ export function reportToJSON(result: LintResult, t: TFunction, version?: string)
     tool: APP_NAME,
     ...(version ? { version } : {}),
     root: result.root,
+    guides: { manifesto: "chous manifesto", rules: "chous rules" },
+    feedback: { ...FEEDBACK_LINKS },
     tastes: result.tastes,
     counts: { smells: findings.filter((f) => f.verdict === "smell").length, reviews: findings.filter((f) => f.verdict === "review").length },
     findings,

@@ -170,7 +170,7 @@ it("keeps every detailed path across line endings, translations, and human and a
         if (count > 5) {
           const color = createColorizer({ enabled: true });
           const colored = renderReport(result, { t, verbose: false, color });
-          expect(colored).toContain(color.bold("chous --json"));
+          expect(colored).toContain(color.bold("--json"));
         }
         const { summary } = await checkWorkspaces({ workspaceRoots: [root], lang });
         expect(names.filter((n) => summary.includes(n))).toEqual(names.slice(0, 50));

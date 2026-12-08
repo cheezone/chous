@@ -113,7 +113,7 @@ describe("measures", () => {
     const { createColorizer } = await import("../../src/color");
     const text = renderReport(result, { verbose: false, color: createColorizer({ enabled: false }), t: getT("en").t, width: 120 });
     expect(text.split("\n").filter((l) => /^   [╭├]─\[src\/m\d\.ts\]/.test(l))).toHaveLength(5);
-    expect(text).toContain("╰─… and 3 more (`chous --json` lists all)");
+    expect(text).toContain("╰─… and 3 more (full list with `--json`)");
   });
 
   it("finds directories laid out flat, and a crowded root", async () => {
