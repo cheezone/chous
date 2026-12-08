@@ -105,6 +105,61 @@ describe("what git tracks", () => {
     expect(trackedPaths(mkdtempSync(join(tmpdir(), "chous-nogit-")))).toBeUndefined();
   });
 
+  for (const split of [false, true]) {
+    it(`compares gitlinks with the indexed declaration (split index: ${split})`, async () => {
+      const root = repo({ ".gitignore": "external/\n" }, []);
+      const git = (...args: string[]) => execFileSync("git", args, { cwd: root, stdio: "pipe" });
+      const link = "external/a #b";
+      const oid = "9e23925b8581d22033f07f1983587412d3761494";
+      git("update-index", "--add", "--cacheinfo", `160000,${oid},${link}`);
+      if (split) git("update-index", "--split-index");
+      const check = async () => (await lintWorkspace({ root })).issues.filter((i) => i.message.key === "issue.leftover.undeclaredSubmodule");
+      const config = join(root, ".gitmodules");
+      writeFileSync(config, '[submodule "different.name"]\n PaTh = "external/a #b" ; comment\n');
+      // The declaration only exists in the working tree.
+      expect(await check()).toMatchObject([{ verdict: "smell", details: { files: [link] } }]);
+      git("add", ".gitmodules");
+      writeFileSync(config, '[submodule "other"]\n path = elsewhere\n');
+      expect(await check()).toEqual([]);
+      git("add", ".gitmodules");
+      expect(await check()).toHaveLength(1);
+      git("update-index", "--force-remove", link);
+      expect(await check()).toEqual([]);
+    });
+  }
+
+  it("withholds a missing-declaration finding when Git cannot parse the indexed .gitmodules", async () => {
+    const root = repo({ ".gitmodules": "[invalid\n" }, []);
+    execFileSync("git", ["update-index", "--add", "--cacheinfo", "160000,9e23925b8581d22033f07f1983587412d3761494,lib"], { cwd: root });
+    expect((await lintWorkspace({ root })).issues.some((i) => i.message.key === "issue.leftover.undeclaredSubmodule")).toBe(false);
+  });
+
+  it("measures UTF-16 repository-relative index paths even before checkout", async () => {
+    const root = repo({ ".gitignore": "deep/\n" }, []);
+    const git = (...args: string[]) => execFileSync("git", args, { cwd: root, stdio: "pipe" });
+    const blob = git("hash-object", "-w", ".gitignore").toString().trim();
+    const prefix = "deep/" + "a/".repeat(126);
+    const short = prefix + "ab";
+    const boundary = prefix + "a😀";
+    const longer = prefix + "aaaa";
+    for (const path of [short, boundary, longer]) git("update-index", "--add", "--cacheinfo", `100644,${blob},${path}`);
+    const issues = (await lintWorkspace({ root })).issues.filter((i) => i.message.key === "issue.twins.longPath");
+    expect(issues).toMatchObject([{ verdict: "review", details: { files: [
+      { path: longer, units: 261 }, { path: boundary, units: 260 },
+    ] } }]);
+  });
+
+  it("finds a gitlink outside a sparse index's checked-out directories", async () => {
+    const root = repo({ "app/readme": "", "libraries/readme": "" }, []);
+    const git = (...args: string[]) => execFileSync("git", args, { cwd: root, stdio: "pipe" });
+    git("update-index", "--add", "--cacheinfo", "160000,9e23925b8581d22033f07f1983587412d3761494,libraries/other");
+    git("-c", "user.name=Test", "-c", "user.email=test@example.com", "-c", "commit.gpgsign=false", "commit", "-qm", "tree");
+    git("sparse-checkout", "set", "--cone", "--sparse-index", "app");
+    expect(git("ls-files", "--sparse").toString()).toContain("libraries/");
+    const findings = (await lintWorkspace({ root })).issues.filter((i) => i.message.key === "issue.leftover.undeclaredSubmodule");
+    expect(findings).toMatchObject([{ details: { files: ["libraries/other"] } }]);
+  });
+
   it.runIf(process.platform !== "win32")("follows a tracked symlink that points inside the repository, never one that points out", async () => {
     const outside = mkdtempSync(join(tmpdir(), "chous-outside-"));
     writeFileSync(join(outside, ".DS_Store"), "\u0000\u0000\u0000\u0001Bud1");

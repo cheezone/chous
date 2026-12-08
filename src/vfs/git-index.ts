@@ -7,11 +7,12 @@
  * SHA-256 repositories, and worktrees whose `.git` is a file. Symlinks are
  * kept apart: chous follows one only where it points inside the repository.
  */
-import { execFileSync } from "node:child_process";
+import { execFileSync, spawnSync } from "node:child_process";
 import { statSync } from "node:fs";
 import { homedir } from "node:os";
-import { appendGitIgnoreFile, readBytes, readText } from "../fsutil";
+import { appendGitIgnoreFile, readBytes, readText, READ_LIMIT } from "../fsutil";
 import { resolve, sep } from "node:path";
+import { gitExecutable } from "./git-executable";
 
 /** The git directory of `root` when `root` is a repository's top level. */
 function gitDir(root: string): string | undefined {
@@ -34,28 +35,47 @@ function hashSize(dir: string): number {
   }
 }
 
-type Tracked = { files: Set<string>; links: Set<string> };
+type Tracked = {
+  files: Set<string>;
+  links: Set<string>;
+  gitlinks: Set<string>;
+  longPaths: string[];
+  /** Undefined when absent, null when conflicted or not a regular file. */
+  modulesBlob?: string | null;
+};
+const emptyIndex = (): Tracked => ({ files: new Set(), links: new Set(), gitlinks: new Set(), longPaths: [] });
 
-function addTracked(result: Tracked, mode: number, path: string): void {
+function addTracked(result: Tracked, mode: number, path: string, stage: number): void {
   if (!path || /^\/|(^|\/)\.\.(\/|$)/.test(path)) return;
   // On POSIX a backslash is an ordinary filename character.
   if (sep === "\\" && /\\|^[a-z]:/i.test(path)) return;
   if (mode >>> 12 === 0o10) result.files.add(path);
   else if (mode >>> 12 === 0o12) result.links.add(path);
+  else if (mode === 0o160000 && stage === 0) result.gitlinks.add(path);
+  else return;
+  // String.length counts UTF-16 code units. Leave the checkout prefix out of the measurement.
+  if (stage === 0 && path.length >= 260) result.longPaths.push(path);
 }
 
-/** Git combines the shared index with the split index's replacement and deletion bitmaps. */
-function splitIndex(root: string, dir: string): Tracked | undefined {
+/** Let Git expand sparse directory entries or combine a split index with its shared entries. */
+function expandedIndex(root: string, dir: string): Tracked | undefined {
   try {
-    const entries = execFileSync("git", ["--no-optional-locks", "-c", "core.fsmonitor=false",
+    const git = gitExecutable();
+    if (!git) return undefined;
+    const entries = execFileSync(git, ["--no-optional-locks", "-c", "core.fsmonitor=false",
       "--git-dir", dir, "--work-tree", root, "ls-files", "--stage", "-z"], {
-      cwd: root, env: { ...process.env, GIT_INDEX_FILE: resolve(dir, "index") },
+      cwd: root, env: { ...process.env, GIT_NO_LAZY_FETCH: "1", GIT_ALLOW_PROTOCOL: "", GIT_INDEX_FILE: resolve(dir, "index") },
       encoding: "utf8", stdio: ["ignore", "pipe", "pipe"], maxBuffer: 256 * 1024 * 1024,
     });
-    const result: Tracked = { files: new Set(), links: new Set() };
+    const result = emptyIndex();
     for (const entry of entries.split("\0")) {
       const tab = entry.indexOf("\t");
-      if (tab !== -1) addTracked(result, parseInt(entry.slice(0, 6), 8), entry.slice(tab + 1));
+      if (tab < 0) continue;
+      const path = entry.slice(tab + 1);
+      const stage = Number(entry[tab - 1]);
+      const mode = parseInt(entry.slice(0, 6), 8);
+      addTracked(result, mode, path, stage);
+      if (path === ".gitmodules") result.modulesBlob = stage === 0 && mode >>> 12 === 0o10 ? entry.slice(7, tab - 2) : null;
     }
     return result;
   } catch {
@@ -78,7 +98,7 @@ export function tracked(root: string): Tracked | undefined {
   if (version < 2 || version > 4) return undefined;
   const hash = hashSize(dir);
   const fixed = 40 + hash; // ctime, mtime, dev, ino, mode, uid, gid, size, object name
-  const result: Tracked = { files: new Set(), links: new Set() };
+  const result = emptyIndex();
   let offset = 12;
   let previous: Buffer = Buffer.alloc(0);
   for (let i = 0; i < count; i++) {
@@ -111,16 +131,42 @@ export function tracked(root: string): Tracked | undefined {
       // Entries are padded with NULs to a multiple of 8 bytes.
       offset = start + ((end - start + 8) & ~7);
     }
-    addTracked(result, mode, path);
+    const stage = (flags >> 12) & 3;
+    addTracked(result, mode, path, stage);
+    if (path === ".gitmodules") result.modulesBlob = stage === 0 && mode >>> 12 === 0o10 ? buf.toString("hex", start + 40, start + fixed) : null;
   }
   // Extensions follow all entries and precede the trailing index checksum.
   while (offset + 8 <= buf.length - hash) {
     const size = buf.readUInt32BE(offset + 4);
     if (offset + 8 + size > buf.length - hash) return undefined;
-    if (buf.toString("latin1", offset, offset + 4) === "link") return splitIndex(root, dir);
+    const signature = buf.toString("latin1", offset, offset + 4);
+    if (signature === "link" || signature === "sdir") return expandedIndex(root, dir);
     offset += 8 + size;
   }
   return result;
+}
+
+/** Compare gitlinks with the same index's .gitmodules, including in a sparse checkout. */
+export function undeclaredSubmodules(root: string, index: Tracked): string[] {
+  if (!index.gitlinks.size || index.modulesBlob === null) return [];
+  if (index.modulesBlob === undefined) return [...index.gitlinks];
+  const dir = gitDir(root);
+  const git = gitExecutable();
+  if (!git || !dir) return [];
+  const args = ["--no-replace-objects", "--git-dir", dir];
+  const options = {
+    cwd: root, env: { ...process.env, GIT_NO_LAZY_FETCH: "1", GIT_ALLOW_PROTOCOL: "" },
+    encoding: "utf8", timeout: 10_000, maxBuffer: READ_LIMIT, windowsHide: true,
+  } as const;
+  const size = spawnSync(git, [...args, "cat-file", "-s", index.modulesBlob], options);
+  if (size.status !== 0 || Number(size.stdout) > READ_LIMIT) return [];
+  // Git handles quoting, continuations and subsection names. Ignore includes and never fetch a missing blob.
+  const result = spawnSync(git, [...args, "config", "--no-includes", "--null",
+    "--blob", index.modulesBlob, "--get-regexp", "^submodule\\..+\\.path$"], options);
+  // Status 1 with no diagnostic means the config parsed but contained no matching key.
+  if (result.error || result.stderr || (result.status !== 0 && result.status !== 1)) return [];
+  const paths = new Set(result.stdout.split("\0").map((entry) => entry.slice(entry.indexOf("\n") + 1)));
+  return [...index.gitlinks].filter((path) => !paths.has(path));
 }
 
 /** `excludesFile` in a config file's `[core]` section; the last one wins, as in git. */

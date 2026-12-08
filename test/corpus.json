@@ -1,5 +1,17 @@
 [
   {
+    "repo": "HyDE-Project/HyDE",
+    "commit": "b074852a5ccb909fb6b35bc7141dc7935270a1ee",
+    "group": "checkout",
+    "indexOnly": true
+  },
+  {
+    "repo": "apache/hadoop",
+    "commit": "bd8b77f398f626bb7791783192ee7a5dfaeec760",
+    "group": "checkout",
+    "indexOnly": true
+  },
+  {
     "repo": "antfu/eslint-config",
     "commit": "bb2013690a517ea9b369d36d79a5708356326a64",
     "group": "reference"

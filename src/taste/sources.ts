@@ -34,6 +34,12 @@ export const SOURCES: Partial<Record<MessageKey, Source[]>> = {
   "issue.twins.winTrailing": [
     { url: "https://learn.microsoft.com/en-us/windows/win32/fileio/naming-a-file", check: `${GH}/MicrosoftDocs/win32/docs/desktop-src/FileIO/naming-a-file.md`, quote: "Do not end a file or directory name with a space or a period." },
   ],
+  "issue.twins.longPath": [
+    { url: "https://learn.microsoft.com/en-us/windows/win32/fileio/maximum-file-path-limitation", check: `${GH}/MicrosoftDocs/win32/docs/desktop-src/FileIO/maximum-file-path-limitation.md`, quote: "which is defined as 260 characters" },
+  ],
+  "issue.leftover.undeclaredSubmodule": [
+    { url: "https://git-scm.com/docs/gitmodules", check: `${GH}/git/git/master/Documentation/gitmodules.adoc`, quote: "where the submodule is expected to be checked out." },
+  ],
   "issue.leak.venv": [
     { url: "https://docs.python.org/3/library/venv.html", check: `${GH}/python/cpython/main/Doc/library/venv.rst`, quote: "Not checked into source control systems such as Git." },
   ],

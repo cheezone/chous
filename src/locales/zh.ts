@@ -60,6 +60,7 @@ export default {
     review: "待审视（判断）：",
   },
   report: {
+    pathUnits: "{{units}} 个 UTF-16 码元",
     feedback: "提 Issue  {{issue}}\n提交 PR   {{pullRequest}}",
     agentHint: "用 `chous manifesto` 查看 agent 该审什么，用 `chous rules` 查看自动检查。本次命令加 `--json` 可读取完整结果。",
     more: "… 另有 {{count}} 个（`--json` 列出全部）",
@@ -100,6 +101,7 @@ export default {
       listsDiffer: "package.json 写的是 {{json}}，pnpm-workspace.yaml 写的是 {{yaml}}：同一件事说了两遍，而且两遍不一样 → 先确认工作区该包含哪些包，再对齐两个文件里的匹配规则",
     },
     leftover: {
+      undeclaredSubmodule: "Git 索引跟踪了子模块，但索引中的 .gitmodules 缺少对应路径声明 → 补回声明，或从索引移除已弃用的子模块记录",
       installer: "源码树里的安装包：git 会永远保留它的每一个版本 → 交给用户的东西放到 Releases",
       executable: "编译好的可执行文件或库 → 如果是本项目构建出来的，放到 Releases；如果是构建要读取的输入，就留着",
       ignoredTracked: ".gitignore 忽略了它，却仍被提交 → 用 `git rm --cached` 取消跟踪，或者用 `!` 规则写明例外",
@@ -109,6 +111,7 @@ export default {
       ...factMessages("zh"),
     },
     twins: {
+      longPath: "Git 跟踪的仓库相对路径达到 260 个 UTF-16 码元，Git for Windows 关闭长路径支持时可能检出失败 → 按项目的检出环境决定是否缩短路径",
       case: "和 {{other}} 只差大小写：在 macOS 和 Windows 上检出时只会留下一个 → 先比对两份内容。两份都要留时，给它们不同的名字并更新引用",
       winReserved: "Windows 上无法检出的名字：是 Windows 的保留设备名，带扩展名也一样 → 换一个非保留名称",
       winChars: "Windows 上无法检出的名字：含有 Windows 不允许的字符 {{chars}} → 换掉列出的字符，并更新引用",

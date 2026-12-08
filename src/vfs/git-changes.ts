@@ -1,25 +1,11 @@
 import { spawnSync } from "node:child_process";
-import { accessSync, constants, mkdirSync, mkdtempSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { delimiter, isAbsolute, join, sep } from "node:path";
+import { join, sep } from "node:path";
 import type { TFunction } from "../i18n";
 import { visible } from "../rules/report";
 import { readBytes } from "../fsutil";
-
-/** Windows can search cwd before PATH. A repository can contain a git.exe. */
-function gitExecutable(): string | undefined {
-  for (const dir of (process.env.PATH ?? "").split(delimiter)) {
-    if (!isAbsolute(dir)) continue;
-    const path = join(dir, process.platform === "win32" ? "git.exe" : "git");
-    try {
-      if (!statSync(path).isFile()) continue;
-      accessSync(path, constants.X_OK);
-      return path;
-    } catch {
-      // Try the next PATH entry.
-    }
-  }
-}
+import { gitExecutable } from "./git-executable";
 
 /** Select paths from Git and, for staged scans, read a private copy of the index. */
 export async function withGitChanges<T>(cwd: string, mode: "changed" | "staged", ref: string | undefined, t: TFunction,

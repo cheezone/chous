@@ -83,6 +83,12 @@ function outside(text: string, pattern: RegExp): RegExpExecArray | undefined {
 export function detailItems(t: TFunction, issue: Issue): Array<{ text: string; note?: string; children?: string[] }> {
   const d = issue.details ?? {};
   const files = d.files;
+  if (Array.isArray(files) && issue.message.key === "issue.twins.longPath") {
+    return files.map(({ path, units }) => ({ text: path, note: t("report.pathUnits", { units }) }));
+  }
+  if (Array.isArray(files) && issue.message.key === "issue.leftover.undeclaredSubmodule") {
+    return files.map((text: string) => ({ text }));
+  }
   if (Array.isArray(files) && files.length && typeof files[0] === "object") {
     return (files as Array<{ path: string; lines: number; bytes: number }>).map((f) => ({ text: f.path, note: t("report.lines", { lines: f.lines, kib: kib(f.bytes) }) }));
   }

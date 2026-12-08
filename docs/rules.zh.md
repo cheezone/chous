@@ -34,6 +34,8 @@ JSON 输出（`chous --json`）给出每条结果背后的完整事实：所有�
 - 停止维护的日期只收官方数据里写着的版本。表里没有的版本不报，也从不推断日期。
 - 版本只取实际运行的环境：`.nvmrc`、`.node-version`、`.python-version`、`.tool-versions`、项目里任何一个 Dockerfile 的 `FROM`（经过任何镜像仓库，用第一个 `FROM` 之前声明的全局 `ARG` 展开）、GitHub workflow 任务安装的版本或运行它的容器、dev container 的镜像和 features、`volta.node`、框架依赖。框架的声明跨多个大版本时，按与此声明一致的 npm 或 pnpm 锁文件确定版本。CI 矩阵测试的是兼容承诺，和 `engines` 一样，不读。Node 的代号（`lts/gallium`）按官方时间表换算成版本。`engines.node` 是兼容承诺，不是运行环境；只有它声明的范围全部已停止维护时才报，例如 `^16`。
 - 文件的身份靠内容确认，不靠名字：`.DS_Store` 开头的 `Bud1`、Android 写进 `local.properties` 的「绝不能提交」、安装包和可执行文件的文件头、构建工具写下的标记文件。
+- 子模块按路径匹配。HyDE 曾跟踪 `Configs/.config/zsh/ohmyzsh` 却缺少根 `.gitmodules`。Rust 的 `src/doc/book` 有对应声明，即使尚未初始化也符合规则。[HyDE 违例提交](https://github.com/HyDE-Project/HyDE/tree/b074852a5ccb909fb6b35bc7141dc7935270a1ee) · [Rust 的声明](https://github.com/rust-lang/rust/blob/c3f937f30ad170aa6dcb77413cde9c3fa71fda80/.gitmodules)
+- Hadoop 3.4.0 有 14 条仓库相对路径达到长路径阈值，其中一条 `package-info.java` 的路径就有 275 个 UTF-16 码元。同一仓库的根 `pom.xml` 在任何检出位置都只计 7 个码元。[Hadoop 的固定提交](https://github.com/apache/hadoop/tree/bd8b77f398f626bb7791783192ee7a5dfaeec760)
 - 引用别人的话，原话和它的工具放在一起（`src/facts/tools/`），只在收录时核对一次：官方文档改个措辞不是新闻。停止维护的日期由程序从官方数据写入，每周比对一次。
 
 ## 作用域
@@ -52,6 +54,8 @@ JSON 输出（`chous --json`）给出每条结果背后的完整事实：所有�
 | 工具宣布废弃的清单字段（Cargo 的 `authors`） | 字段，以及工具文档的原话 | 换成工具推荐的写法 | 现代 | 臭味 |
 | 只差大小写或 Unicode 写法的名字 | 两个名字同时存在 | 一个东西一个名字 | 秩序 | 臭味 |
 | Windows 上无法检出的名字 | 微软文档列出的保留设备名（带扩展名也算）、不允许的字符、以空格或句点结尾 | 仓库在每个系统上都能检出 | 秩序 | 臭味 |
+| 可能需要长路径支持的检出 | 完整仓库扫描时，从 Git 索引读取文件、软链接和子模块路径。从仓库根起算达到 260 个 UTF-16 码元（含分隔符），即使未检出也计入 | Git for Windows 关闭长路径支持时可能检出失败。更短的路径也可能受本机检出目录影响 | 秩序 | 待审视 |
+| 缺少路径声明的子模块 | 完整仓库扫描时，Git 索引有模式为 `160000` 的子模块，而同一索引里的根 `.gitmodules` 缺失或没有对应的 `submodule.<name>.path`。声明无法读取或解析时跳过 | 补回子模块声明，或清理残留记录 | 洁净 | 臭味 |
 | 同一目录命名风格混用 | 每个文件名的风格，按语言分开比（不按后缀：`.ts`、`.js`、`.vue` 是同一种语言）；子目录名也比，但只比里面只有 JavaScript/TypeScript 的子目录（Python 包、Rust 模块、Gradle 源集的名字由语言和工具规定）；点开头的目录和 `node_modules` 不比；PascalCase 和单词名不算混用 | 同一目录一种风格 | 秩序 | 臭味 |
 | 根目录文档太多 | 根目录有几份没有位置约定的文档 | 根目录是入口 | 秩序 | 臭味 |
 | monorepo 里一个依赖跨大版本、嵌套 lockfile、两份不一致的 workspace 列表 | 版本号、文件位置、两份列表的内容 | 同一个事实只说一遍 | 秩序 | 臭味 |

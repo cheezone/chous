@@ -111,7 +111,7 @@ npx chous scan ../repos   # 从别处指定目录，检查同样的规则，多�
 逐条看待审视项，也到清单之外读源码、文档和调用方。给每个判断附上路径和依据。
 代码或配置问题用项目已有的专用工具核对。需要理解用途的，写成给项目的建议。
 怀疑 chous 漏报时，先查 npx chous rules。写明已有规则漏了什么，或哪种清单尚未覆盖。
-如果建议新增规则，给出可重复检查的证据，以及应该报和应该保留的真实例子。
+先找到真实项目的违例，再建议新增规则。给出项目、违例所在的完整 Git 提交哈希、路径和核对方法，再给一个应该保留的真实例子。
 ```
 
 向 chous 反馈漏报、误报或覆盖缺口，可以[提 Issue](https://github.com/cheezone/chous/issues/new)。已有修复可以[提交 PR](https://github.com/cheezone/chous/compare)。
@@ -149,7 +149,7 @@ npx chous scan ../repos   # 从别处指定目录，检查同样的规则，多�
 
 不检查缺失（没有测试、没有 CI、没有许可证都不报）；源文件过长、目录里平铺的源文件过多，会进入待审视；也不检查正确性和安全；不读名字里的词，`FIXES_SUMMARY.md`、`index.ts.bak` 交给你的 agent 判断。别人的代码和测试数据不查：工具规定的名字（`node_modules/`、`vendor/`、`testdata/`、`__snapshots__/`、`tests/fixtures/`），以及 `.gitattributes` 里标了 `linguist-vendored` 或 `linguist-generated` 的路径，什么语言的目录名都行；`tests/`、`examples/` 是你自己的代码，照常检查。
 
-每一条引用别人说法的原因都附有来源：加 `--verbose` 会在每条结果下面显示出处，加 `--json` 会以数据形式给出。每周有一个任务核对每个停止维护日期和官方数据是否一致；`pnpm run corpus` 会把 chous 对 87 个真实仓库说的每一句话和[已记录的结论](test/corpus.claims.txt)比对。
+每一条引用别人说法的原因都附有来源：加 `--verbose` 会在每条结果下面显示出处，加 `--json` 会以数据形式给出。每周有一个任务核对每个停止维护日期和官方数据是否一致。`pnpm run corpus` 用 87 个完整检出的仓库和两个固定提交的 Git 索引复核[已记录的结论](test/corpus.claims.txt)。
 
 chous 对具体软件知道的那一点（停止维护时间表、废弃事件、语言的命名规定）在 [`src/facts/tools/`](src/facts/tools/)。它故意保持很小：工具的配置字段、读取顺序、版本特定行为都会变，工具自己会诊断。
 

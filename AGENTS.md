@@ -11,7 +11,9 @@
 
 ## 什么规则能进来
 
-新规则先归类，再问有没有官方证据：
+**先找到真实违例，再提新规则。** 提案至少给出一个真实项目、发生违例的完整 Git 提交哈希、具体路径，以及在该提交上核对判据的方法。如果结论依赖检出位置或工具设置，也写明当时的条件。只有构造的样例时，先留作调查线索。
+
+有了实例，再给规则归类、核对官方证据：
 
 - **A 通用事实**（优先做）：文件大小、行数、目录分布、重复内容、命名一致性、git 跟踪状态、文件签名。不依赖具体框架，几年后依然成立，没被适配过的语言也受益。
 - **B 已发生的事件**（有限收录）：停止维护、作者明确宣布的废弃。可以积累，日期由程序同步，不手写。
@@ -53,7 +55,7 @@
 - `pnpm run sources`：逐条去页面核对原话（沙箱里需 `NODE_USE_ENV_PROXY=1`）。新增或修改来源后必须跑。
 - `pnpm run sync --check`：停止维护日期和官方数据比对。
 - **没有真实实例，就不算支持。** 新规则（尤其是新语言、新框架）要找到真实项目里的违例和守规的例子，锁定 commit 加进 `test/corpus.json`，逐条核对。`docs/facts*.md` 的「真实命中」一列由语料结论生成，「尚未见到」的规则要如实标出。
-- `pnpm run corpus`（联网，不在 CI 里，缓存目录用 `CHOUS_CORPUS_DIR`）：`test/corpus.json` 锁定 87 个仓库的 commit，结论记录在 `test/corpus.claims.txt`。改规则后必须跑；有差异时逐行核对事实，确认正确才 `pnpm run corpus --update`。
+- `pnpm run corpus`（联网，不在 CI 里，缓存目录用 `CHOUS_CORPUS_DIR`）：`test/corpus.json` 锁定 87 个完整检出的仓库和两个检出规则的实例。标有 `indexOnly` 的实例保留完整索引，工作树只检出根 `.gitmodules` 和各级 `.gitattributes`。结论记录在 `test/corpus.claims.txt`。改规则后必须跑；有差异时逐行核对事实，确认正确才 `pnpm run corpus --update`。
 - `.github/workflows/eol.yml` 每周只跑 `sync --check`（停止维护日期）。原话只在新增来源时用 `pnpm run sources` 核对一次：官方改个措辞不是新闻，不值得每周维护。
 - `node dist/cli.mjs`：用 chous 检查本仓库，必须没有臭味。
 

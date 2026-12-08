@@ -115,7 +115,7 @@ Read npx chous manifesto, then run npx chous --json in the project root.
 Inspect each review item. Also read source, docs and callers beyond the list. Give a path and evidence for each judgment.
 Use the project's specialist tools for code and config diagnostics. Send judgments about purpose to the project maintainer.
 If chous seems to have missed something, read npx chous rules. Identify the check that missed the evidence or the manifest format it cannot read yet.
-For a new rule, describe a repeatable check and give real examples of what should be reported and what should pass.
+Before proposing a new rule, find a real project that violates it. Give the project, full Git commit hash, path and a way to verify the violation. Include a real example that should pass.
 ```
 
 Report missed findings, false positives and coverage gaps to chous. [Open an issue](https://github.com/cheezone/chous/issues/new) · [Submit a PR](https://github.com/cheezone/chous/compare)
@@ -153,7 +153,7 @@ What each check looks at, its numbers and its evidence: [chous's rules](docs/rul
 
 Nothing missing is reported (no tests, no CI, no license); long source files and crowded directories prompt review; neither correctness nor security is checked; and the words in a name are never read: `FIXES_SUMMARY.md` or `index.ts.bak` is for your agent to judge. Other people's code and test data are skipped under the names their tools define (`node_modules/`, `vendor/`, `testdata/`, `__snapshots__/`, `tests/fixtures/`) or wherever `.gitattributes` says `linguist-vendored` or `linguist-generated`, in any language; `tests/` and `examples/` are your own code and are checked.
 
-Every reason that rests on someone else's word links to it: `--verbose` shows the source under each finding, `--json` gives them as data. A weekly job checks that every end-of-life date still matches its makers' data, and `pnpm run corpus` checks every claim chous makes about 87 real repositories against [the recorded claims](test/corpus.claims.txt).
+Every reason that rests on someone else's word links to it: `--verbose` shows the source under each finding, `--json` gives them as data. A weekly job checks end-of-life dates against their makers' data. `pnpm run corpus` checks [the recorded claims](test/corpus.claims.txt) against 87 full checkouts and two repositories pinned for their Git index.
 
 The little chous knows about named software (end-of-life schedules, deprecations, a language's naming rules) lives in [`src/facts/tools/`](src/facts/tools/). It stays little on purpose: a tool's config fields, read order and version-specific behaviour change, and the tool diagnoses them itself.
 

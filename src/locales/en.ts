@@ -59,6 +59,7 @@ export default {
     review: "To review (decide):",
   },
   report: {
+    pathUnits: "{{units}} UTF-16 code units",
     feedback: "Open an issue  {{issue}}\nSubmit a PR    {{pullRequest}}",
     agentHint: "Read `chous manifesto` for the agent's review and `chous rules` for automated checks. Add `--json` to this command for all findings.",
     more: "… and {{count}} more (full list with `--json`)",
@@ -99,6 +100,7 @@ export default {
       listsDiffer: "package.json lists {{json}}, pnpm-workspace.yaml lists {{yaml}}: one fact said twice, and the two disagree → decide which packages belong in the workspace, then align the patterns in both files",
     },
     leftover: {
+      undeclaredSubmodule: "Git tracks a submodule with no matching path in the indexed .gitmodules → restore its declaration or remove the obsolete gitlink from the index",
       installer: "an installer in the source tree: git keeps every version of it forever → put what a build hands to users in releases",
       executable: "a compiled executable or library → if this project builds it, put it in releases; if a build reads it, keep it",
       ignoredTracked: "committed although .gitignore ignores it → untrack it with `git rm --cached`, or unignore it with a `!` pattern",
@@ -108,6 +110,7 @@ export default {
       ...factMessages("en"),
     },
     twins: {
+      longPath: "a tracked path reaches 260 UTF-16 code units from the repository root: Git for Windows can fail to check it out with long paths disabled → review checkout requirements before shortening the path",
       case: "same name as {{other}} except for case: macOS and Windows keep only one of them on checkout → compare the contents first. If both are needed, give them distinct names and update their references",
       winReserved: "a name Windows cannot check out: a reserved device name, with an extension or without → choose a non-reserved name",
       winChars: "a name Windows cannot check out: it contains {{chars}}, which Windows does not allow → replace the listed characters and update references",

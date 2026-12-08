@@ -24,27 +24,32 @@ const ROOT = resolve(import.meta.dirname, "..");
 const CLAIMS = join(ROOT, "test/corpus.claims.txt");
 const cache = process.env.CHOUS_CORPUS_DIR ?? join(tmpdir(), "chous-corpus");
 const update = process.argv.includes("--update");
-const corpus: Array<{ repo: string; commit: string; group: string }> = JSON.parse(readFileSync(join(ROOT, "test/corpus.json"), "utf8"));
+type CorpusEntry = { repo: string; commit: string; group: string; indexOnly?: boolean };
+const corpus: CorpusEntry[] = JSON.parse(readFileSync(join(ROOT, "test/corpus.json"), "utf8"));
 
 const git = (cwd: string, ...args: string[]) => execFileSync("git", args, { cwd, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] }).trim();
 
-function checkout(repo: string, commit: string): string {
-  const dir = join(cache, repo.replace("/", "__"));
-  if (existsSync(join(dir, ".git")) && git(dir, "rev-parse", "HEAD") === commit) return dir;
+function checkout({ repo, commit, indexOnly }: CorpusEntry): string {
+  const dir = join(cache, repo.replace("/", "__") + (indexOnly ? "__index" : ""));
+  if (existsSync(join(dir, ".git")) && git(dir, "rev-parse", "--revs-only", "HEAD") === commit) return dir;
   mkdirSync(dir, { recursive: true });
   if (!existsSync(join(dir, ".git"))) {
     git(dir, "init", "-q");
     git(dir, "remote", "add", "origin", `https://github.com/${repo}`);
   }
-  git(dir, "fetch", "-q", "--depth", "1", "origin", commit);
+  // Checkout evidence must survive a file that this machine cannot materialize.
+  // Keep the full index, Git's declarations and the attributes that define chous's scope.
+  if (indexOnly) git(dir, "sparse-checkout", "set", "--no-cone", "--no-sparse-index", "/.gitmodules", ".gitattributes");
+  git(dir, "fetch", "-q", "--depth", "1", ...(indexOnly ? ["--filter=blob:none"] : []), "origin", commit);
   git(dir, "checkout", "-q", "--force", "FETCH_HEAD");
   return dir;
 }
 
 const lines: string[] = [];
-for (const { repo, commit } of corpus) {
+for (const entry of corpus) {
+  const { repo } = entry;
   process.stderr.write(`${repo}\n`);
-  const result = await lintWorkspace({ root: checkout(repo, commit), today: TODAY });
+  const result = await lintWorkspace({ root: checkout(entry), today: TODAY });
   for (const i of result.issues) {
     lines.push([repo, i.verdict, i.value, i.displayPath, i.message.key, JSON.stringify(i.message.params ?? {}), ...(i.details ? [JSON.stringify(i.details)] : [])].join("\t"));
   }

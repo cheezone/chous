@@ -185,6 +185,14 @@ export function checkLeftover(rule: LeftoverRule, context: RuleValidatorContext)
     report(path, { key: "issue.leftover.ignoredTracked" }, "smell", { files });
   }
 
+  const undeclared = snapshot.checkout?.undeclaredSubmodules.filter((rel) => !snapshot.notOurs.test(rel + "/")).sort();
+  if (undeclared?.length) {
+    rawIssues.push(issueFromRule(rule, {
+      path: context.root, displayPath: "./", message: { key: "issue.leftover.undeclaredSubmodule" },
+      details: { files: undeclared },
+    }));
+  }
+
   if (rule.rootDocs && extraDocs.length > ROOT_DOCS_LIMIT) {
     rawIssues.push(issueFromRule(rule, {
       path: `${context.root}#root-docs`,
@@ -216,6 +224,14 @@ export function windowsProblem(name: string): { key: MessageKey; chars?: string 
  */
 export function checkTwins(rule: TwinsRule, context: RuleValidatorContext): void {
   const { snapshot } = context;
+
+  const longPaths = snapshot.checkout?.longPaths.filter((rel) => !snapshot.notOurs.test(rel)).sort();
+  if (longPaths?.length) {
+    context.rawIssues.push(issueFromRule(rule, {
+      path: context.root, displayPath: "./", verdict: "review", message: { key: "issue.twins.longPath" },
+      details: { files: longPaths.map((path) => ({ path, units: path.length })) },
+    }));
+  }
 
   const report = (rel: string, key: MessageKey, other?: string, verdict?: Verdict, path = resolve(context.root, rel)) => {
     context.rawIssues.push(issueFromRule(rule, {

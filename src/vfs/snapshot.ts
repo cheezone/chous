@@ -3,7 +3,7 @@ import { basename, join, resolve, sep } from "node:path";
 import ignore from "ignore";
 import picomatch from "picomatch";
 import { gitIgnorePatternsFrom, loadGitIgnorePatterns, readText, toDisplayPath, walkGlob } from "../fsutil";
-import { personalExcludes, tracked as gitTracked } from "./git-index";
+import { personalExcludes, tracked as gitTracked, undeclaredSubmodules } from "./git-index";
 import { gitignoreMatcher } from "./gitignore";
 import { declaredNotOurs } from "./gitattributes";
 import { ARTIFACT_DIRS, NOT_OURS } from "../taste/hygiene";
@@ -147,6 +147,8 @@ export type WorkspaceSnapshot = {
   notOurs: { test(rel: string): boolean };
   /** Regular files in the repository root's Git index. */
   tracked?: ReadonlySet<string>;
+  /** Repository-relative paths from the index, including entries missing from the working tree. */
+  checkout?: { longPaths: string[]; undeclaredSubmodules: string[] };
   /**
    * What git tracks although the repository's own .gitignore ignores it (a
    * repository root only): an ignored directory once (`dist/`, with its file
@@ -541,6 +543,10 @@ export async function buildWorkspaceSnapshot(opts: BuildSnapshotOptions): Promis
   const snapshot = snapshotFrom(root, byRel, {
     workspace, ig, notOurs: notOursOf(byRel), manifest: readPackageManifestSnapshot(root),
     tracked,
+    ...(index ? { checkout: {
+      longPaths: index.longPaths,
+      undeclaredSubmodules: undeclaredSubmodules(root, index),
+    } } : {}),
     ignoredTracked: [...ignoredTracked].sort(([a], [b]) => a.localeCompare(b)).map(([path, files]) => ({ path, files: files.sort() })),
   });
   if (free) artifactFree.set(snapshot, free);
@@ -622,7 +628,7 @@ export function createMemorySnapshot(
 
 function snapshotFrom(
   root: string, byRel: Map<string, VfsEntry>,
-  project: Pick<WorkspaceSnapshot, "ig" | "notOurs" | "manifest" | "workspace" | "ignoredTracked" | "tracked">,
+  project: Pick<WorkspaceSnapshot, "ig" | "notOurs" | "manifest" | "workspace" | "ignoredTracked" | "tracked" | "checkout">,
 ): WorkspaceSnapshot {
   const byAbs = new Map<string, VfsEntry>();
   let fileCount = 0;
