@@ -145,9 +145,15 @@ export async function lintRepos(dir: string, repos: string[]): Promise<LintResul
     merged.workspacePackages!.push(...(result.workspacePackages ?? []).map((p) => `${prefix}${p}`));
     merged.fileCount! += result.fileCount ?? 0;
     for (const issue of result.issues) {
+      const { message } = issue;
+      const other = message.params?.other;
+      const collision = message.key === "issue.twins.case" || message.key === "issue.twins.unicode";
       merged.issues.push({
         ...issue,
         displayPath: issue.displayPath === "./" ? prefix || "./" : `${prefix}${issue.displayPath}`,
+        ...(prefix && collision && typeof other === "string"
+          ? { message: { ...message, params: { ...message.params, other: prefix + other } } }
+          : {}),
         ...(issue.details && prefix ? { details: prefixDetails(issue.details, prefix) } : {}),
       });
     }

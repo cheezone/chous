@@ -90,7 +90,7 @@ export default {
       because: "{{reason}}",
     },
     deps: {
-      deprecated: "{{name}} {{version}}，作者已在 npm 上宣布废弃：「{{message}}」",
+      deprecated: "{{name}} {{version}}，锁文件记录的废弃说明：「{{message}}」",
       obsolete: "{{name}}：{{why}} → {{use}}",
     },
     manifest: {

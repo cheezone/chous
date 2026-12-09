@@ -1,21 +1,23 @@
 import { relative, sep } from "node:path";
 import type { Issue, LintResult, Rule } from "../types";
-import { buildWorkspaceSnapshot, projectSnapshots, type WorkspaceSnapshot } from "../vfs/snapshot";
+import { buildWorkspaceSnapshot, inScanScope, projectSnapshots, type BuildSnapshotOptions, type WorkspaceSnapshot } from "../vfs/snapshot";
 import { resolveTaste } from "../taste";
 import { IN_TESTS, LOCKFILES } from "../taste/js";
 import type { ProjectLock } from "../vfs/lockfile";
 import { validate } from "./validators";
 import type { RuleValidatorContext } from "./validators/types";
+import { readManifest, workspacesField } from "./validators/manifest";
+import { visible } from "./report";
 
 /** Validate one root (the repo, or one workspace package) against its rules. */
-function checkRoot(root: string, rules: Rule[], snapshot: WorkspaceSnapshot, lockfiles: Map<string, ProjectLock>, today?: string): Issue[] {
-  const context: RuleValidatorContext = { root, snapshot, rawIssues: [], lockfiles, today };
+function checkRoot(root: string, rules: Rule[], snapshot: WorkspaceSnapshot, lockfiles: Map<string, ProjectLock>, today?: string, workspaceRoot?: string): Issue[] {
+  const context: RuleValidatorContext = { root, snapshot, rawIssues: [], lockfiles, today, workspaceRoot };
   for (const rule of rules) {
     try {
       validate(rule, context);
     } catch (error) {
       // One check failing on a strange file must not take the others down; say so, and go on.
-      process.stderr.write(`chous: the ${rule.kind} check stopped on ${root}: ${error instanceof Error ? error.message : String(error)}\n`);
+      process.stderr.write(`chous: the ${rule.kind} check stopped on ${visible(root)}: ${visible(error instanceof Error ? error.message : String(error))}\n`);
     }
   }
 
@@ -41,6 +43,8 @@ function checkRoot(root: string, rules: Rule[], snapshot: WorkspaceSnapshot, loc
 export async function lintWorkspace(opts: {
   root: string;
   relevantDirs?: Set<string>;
+  gitIndex?: BuildSnapshotOptions["gitIndex"];
+  gitRoot?: string;
   /** YYYY-MM-DD; defaults to today. End-of-life checks compare against it. */
   today?: string;
   /** Directories, relative to root, left out: repositories checked on their own. */
@@ -48,9 +52,10 @@ export async function lintWorkspace(opts: {
 }): Promise<LintResult> {
   const startTime = performance.now();
   const { root, relevantDirs, today } = opts;
-  const snapshot = await buildWorkspaceSnapshot({ root, relevantDirs, ...(opts.skipDirs?.length ? { skipDirs: opts.skipDirs } : {}) });
+  const snapshot = await buildWorkspaceSnapshot({ root, relevantDirs, skipDirs: opts.skipDirs, gitIndex: opts.gitIndex, gitRoot: opts.gitRoot });
   // A pnpm-workspace.yaml may only hold settings; packages make it a monorepo.
-  const monorepo = snapshot.workspace.packages.length > 0;
+  const monorepo = snapshot.workspace.packages.length > 0 ||
+    (snapshot.byRel.has("pnpm-workspace.yaml") && workspacesField(readManifest(snapshot.manifest.path, snapshot.manifest.raw)?.workspaces) !== undefined);
   const taste = resolveTaste(root, { monorepo });
   const lockfiles = new Map<string, ProjectLock>();
   const issues = checkRoot(root, taste.rules, snapshot, lockfiles, today);
@@ -63,11 +68,11 @@ export async function lintWorkspace(opts: {
     .map((e) => e.relPath.slice(0, e.relPath.lastIndexOf("/")))
     .filter((dir) => LOCKFILES.some((lock) => snapshot.byRel.has(`${dir}/${lock}`)))
     .filter((dir) => !packages.some((p) => dir === p || dir.startsWith(`${p}/`)));
-  const workspaceDirs = new Set(packages.filter((p) => !snapshot.notOurs.test(p + "/")));
+  const workspaceDirs = new Set(packages.filter((p) => !snapshot.notOurs.test(p + "/") && inScanScope(p + "/", relevantDirs)));
   for (const [dir, project] of projectSnapshots(snapshot, [...workspaceDirs, ...nested])) {
     const options = workspaceDirs.has(dir) ? { workspacePackage: true } : { nestedProject: true };
     const projectTaste = resolveTaste(project.root, options);
-    for (const issue of checkRoot(project.root, projectTaste.rules, project, lockfiles, today)) {
+    for (const issue of checkRoot(project.root, projectTaste.rules, project, lockfiles, today, options.workspacePackage ? root : undefined)) {
       if (seen.has(issueKey(issue))) continue;
       seen.add(issueKey(issue));
       issues.push(fromProject(dir, issue));

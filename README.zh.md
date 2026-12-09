@@ -48,7 +48,7 @@ npx chous scan ../repos   # 从别处指定目录，检查同样的规则，多�
    ╰─[.nvmrc]
   建议：查 Node.js 发布计划，选一个仍受支持的 LTS，更新上面的版本声明，再用新版本跑 CI 或测试
 
-  × request 2.88.2，作者已在 npm 上宣布废弃
+  × request 2.88.2，锁文件记录的废弃说明
     「request has been deprecated, see https://github.com/request/request/issues/3142」
    ╰─[package.json]
 

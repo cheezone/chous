@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import { spawnSync } from "node:child_process";
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
-import { getPackages } from "@manypkg/get-packages";
+import { buildWorkspaceSnapshot } from "../../src/vfs/snapshot";
 
 const PROJECT_ROOT = resolve(import.meta.dirname, "../..");
 const CLI_PATH = resolve(PROJECT_ROOT, "src/cli.ts");
@@ -18,13 +18,11 @@ function runCli(args: string[], cwd: string) {
   return { code: proc.status, stdout: proc.stdout ?? "", stderr: proc.stderr ?? "" };
 }
 
-describe("@manypkg/get-packages on fixtures", () => {
+describe("workspace discovery", () => {
   it("lists pnpm packages and respects excludes", async () => {
-    const { tool, packages, rootDir } = await getPackages(PASS);
-    expect(tool.type).toBe("pnpm");
-    expect(resolve(rootDir)).toBe(PASS);
-    const rels = packages.map((p) => p.relativeDir.replace(/\\/g, "/")).sort();
-    expect(rels).toEqual(["components/ui", "packages/core"]);
+    const { workspace } = await buildWorkspaceSnapshot({ root: PASS });
+    expect(workspace.tool).toBe("pnpm");
+    expect(workspace.packages).toEqual(["components/ui", "packages/core"]);
   });
 
   it("only counts directories that have package.json under packages/**", async () => {
@@ -37,12 +35,8 @@ describe("@manypkg/get-packages on fixtures", () => {
       writeFileSync(join(dir, "packages", "core", "src", "main.ts"), "export {}\n", "utf8");
       writeFileSync(join(dir, "packages", "core", "src", "comp", "rect.ts"), "export {}\n", "utf8");
 
-      const { packages, rootDir } = await getPackages(dir);
-      expect(resolve(rootDir)).toBe(dir);
-      const rels = packages.map((p) => p.relativeDir.replace(/\\/g, "/"));
-      expect(rels).toEqual(["packages/core"]);
-      expect(rels).not.toContain("packages/core/src");
-      expect(rels).not.toContain("packages/core/src/comp");
+      const { workspace } = await buildWorkspaceSnapshot({ root: dir });
+      expect(workspace.packages).toEqual(["packages/core"]);
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }

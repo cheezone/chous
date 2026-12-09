@@ -1,5 +1,5 @@
-import { existsSync, statSync } from "node:fs";
-import { dirname, join, relative, resolve, sep } from "node:path";
+import { lstatSync } from "node:fs";
+import { join, relative, resolve, sep } from "node:path";
 import type { DeprecatedRule, DepsRule } from "../../types";
 import { readText } from "../../fsutil";
 import { parseNpmLock, parsePnpmLock, type ProjectLock, type Locked } from "../../vfs/lockfile";
@@ -7,6 +7,9 @@ import { DEPRECATED } from "../../taste/deps";
 import { FACT_EOL } from "../../facts";
 import type { RuleValidatorContext } from "./types";
 import { issueFromRule } from "./types";
+import { npmSpec } from "../../vfs/npm-spec";
+import { readManifest } from "./manifest";
+import type { PackageManifestSnapshot } from "../../vfs/snapshot";
 
 /** `name` or a scope wildcard such as `@scope/*`. */
 export function depMatches(pattern: string, name: string): boolean {
@@ -21,12 +24,33 @@ function safeLabel(label: string): string {
   return label.replaceAll("/", "∕");
 }
 
+const registryNames = new WeakMap<PackageManifestSnapshot, ReadonlySet<string>>();
+
+function registryDependencies(manifest: PackageManifestSnapshot): ReadonlySet<string> {
+  const cached = registryNames.get(manifest);
+  if (cached) return cached;
+  const names = new Set<string>();
+  const pkg = readManifest(manifest.path, manifest.raw);
+  for (const key of ["dependencies", "devDependencies", "peerDependencies", "optionalDependencies"]) {
+    const section = pkg?.[key];
+    if (!section || typeof section !== "object") continue;
+    for (const [name, spec] of Object.entries(section)) {
+      if (typeof spec !== "string" || (!spec.startsWith("npm:") && !DEPRECATED.some(({ names }) => names.some((pattern) => depMatches(pattern, name))))) continue;
+      const request = npmSpec(name, spec);
+      const target = request?.type === "alias" ? request.subSpec?.name : request?.registry ? name : undefined;
+      if (target) names.add(target);
+    }
+  }
+  registryNames.set(manifest, names);
+  return names;
+}
+
 /** Dependencies their authors ended, or the platform replaced, with what to use instead. */
 export function checkDeps(rule: DepsRule, context: RuleValidatorContext): void {
   const manifest = context.snapshot.manifest;
 
   for (const pattern of rule.names) {
-    for (const name of [...manifest.deps].filter((dep) => depMatches(pattern, dep)).sort()) {
+    for (const name of [...registryDependencies(manifest)].filter((dep) => depMatches(pattern, dep)).sort()) {
       context.rawIssues.push(issueFromRule(rule, {
         path: `${manifest.path}#forbidden:${name}`,
         displayPath: "package.json",
@@ -40,20 +64,19 @@ export function checkDeps(rule: DepsRule, context: RuleValidatorContext): void {
 }
 
 /** What the project's lockfile recorded, read once per lockfile per scan. */
-const LOCKFILES = ["pnpm-lock.yaml", "package-lock.json", "npm-shrinkwrap.json"];
+const LOCKFILES = ["pnpm-lock.yaml", "npm-shrinkwrap.json", "package-lock.json"];
 
 /**
  * The project's direct dependencies as its lockfile has them: the lockfile in
- * the project's directory or above it (a workspace root's), up to the
- * repository's root, and only one that lists this project.
+ * the project's directory or its discovered workspace root, and only one
+ * that lists this project.
  */
-export function lockedDependencies(root: string, lockfiles: Map<string, ProjectLock>): Map<string, Locked> | undefined {
-  let dir = resolve(root);
-  for (let depth = 0; depth < 16; depth++) {
+export function lockedDependencies(root: string, lockfiles: Map<string, ProjectLock>, workspaceRoot?: string): Map<string, Locked> | undefined {
+  for (const dir of new Set([resolve(root), resolve(workspaceRoot ?? root)])) {
     for (const name of LOCKFILES) {
       const path = join(dir, name);
-      if (!existsSync(path)) continue;
-      const stamp = statSync(path);
+      const stamp = lstatSync(path, { throwIfNoEntry: false });
+      if (!stamp?.isFile()) continue;
       const key = `${path}\u0000${stamp.size}\u0000${stamp.mtimeMs}`;
       let lookup = lockfiles.get(key);
       if (!lookup) {
@@ -63,10 +86,6 @@ export function lockedDependencies(root: string, lockfiles: Map<string, ProjectL
       }
       return lookup(relative(dir, root).split(sep).join("/") || ".");
     }
-    if (existsSync(join(dir, ".git"))) return undefined;
-    const parent = dirname(dir);
-    if (parent === dir) return undefined;
-    dir = parent;
   }
   return undefined;
 }
@@ -79,10 +98,16 @@ const SCHEDULED = new Set(FACT_EOL.flatMap((e) => (e.dep ? [e.dep] : [])));
 export function checkDeprecated(rule: DeprecatedRule, context: RuleValidatorContext): void {
   const manifest = context.snapshot.manifest;
   if (!manifest.exists) return;
-  const locked = lockedDependencies(context.root, context.lockfiles);
+  const pkg = readManifest(manifest.path, manifest.raw);
+  const specs = { ...pkg?.devDependencies as object, ...pkg?.dependencies as object, ...pkg?.optionalDependencies as object } as Record<string, unknown>;
+  const locked = lockedDependencies(context.root, context.lockfiles, context.workspaceRoot);
 
-  for (const [name, { version, deprecated }] of [...(locked ?? [])].sort(([a], [b]) => a.localeCompare(b))) {
-    if (!deprecated || !manifest.deps.has(name) || KNOWN.has(name) || SCHEDULED.has(name)) continue;
+  for (const [name, { version, specifier, deprecated }] of [...(locked ?? [])].sort(([a], [b]) => a.localeCompare(b))) {
+    const spec = specs[name];
+    if (!deprecated || typeof spec !== "string" || spec !== specifier) continue;
+    const request = npmSpec(name, spec);
+    const target = request?.type === "alias" ? request.subSpec?.name : request?.registry ? name : undefined;
+    if (!target || KNOWN.has(target) || SCHEDULED.has(target)) continue;
 
     context.rawIssues.push(issueFromRule(rule, {
       path: `${manifest.path}#deprecated:${name}`,

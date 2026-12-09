@@ -1,8 +1,7 @@
-import { mkdirSync, writeFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { APP_NAME } from "../constants";
-import { checkWorkspaces } from "./core";
-import { hookList, readHookSettings, upsertHook } from "./settings";
+import { checkWorkspaces, resolveEditedFile } from "./core";
+import { hookList, readHookSettings, upsertHook, writeHookSettings } from "./settings";
 
 export type ClaudeHookSubcommand = "after-edit" | "stop" | "install";
 
@@ -37,8 +36,7 @@ export function installClaudeHooks(cwd: string, runner: "bunx" | "npx"): { code:
   if (hooks.PostToolUse === postTool && hooks.Stop === stop) return { code: 0, installed: false };
 
   try {
-    mkdirSync(claudeDir, { recursive: true });
-    writeFileSync(settingsPath, JSON.stringify({ ...settings, hooks }, null, 2) + "\n", "utf8");
+    writeHookSettings(settingsPath, { ...settings, hooks });
     return { code: 0, installed: true };
   } catch {
     return { code: 1, installed: false };
@@ -83,7 +81,7 @@ export async function handleClaudeHook(opts: {
   const result = await checkWorkspaces({
     workspaceRoots: roots,
     lang: opts.lang,
-    editedFile,
+    editedFile: editedFile ? resolveEditedFile(editedFile, hook.cwd || opts.cwd) : undefined,
   });
   if (result.issues.length === 0) return null;
 

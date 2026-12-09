@@ -16,8 +16,8 @@ const kib = (bytes: number) => Math.max(1, Math.round(bytes / 1024));
 /** One file on disk, however many paths reach it (a tracked symlink to it is the same file), and its size. */
 function identity(path: string): { id: string; size: number } | undefined {
   try {
-    const s = statSync(path);
-    return { id: `${s.dev}:${s.ino}`, size: s.size };
+    const s = statSync(path, { bigint: true });
+    return { id: `${s.dev}:${s.ino}`, size: Number(s.size) };
   } catch {
     return undefined;
   }

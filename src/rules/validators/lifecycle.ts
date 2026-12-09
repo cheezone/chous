@@ -2,6 +2,9 @@ import { lockedDependencies } from "./deps";
 import { readManifest } from "./manifest";
 import { readText } from "../../fsutil";
 import { resolve } from "node:path";
+import { createRequire } from "node:module";
+import { npmSpec } from "../../vfs/npm-spec";
+import { parseJsonc } from "../../facts/kit";
 import type { LifecycleRule } from "../../types";
 import type { RuleValidatorContext } from "./types";
 import { issueFromRule } from "./types";
@@ -9,6 +12,7 @@ import { EOL, eolDate, hasEnded, lineOf, type Product } from "../../taste/eol";
 import { FACT_EOL } from "../../facts";
 
 type Found = { product: Product; version: string; file: string };
+const load = createRequire(import.meta.url);
 
 const read = (path: string) => readText(path);
 
@@ -20,46 +24,35 @@ export function pinnedVersion(spec: string): string | undefined {
   return `${m[1]}${minor}`;
 }
 
-/**
- * Node majors an `engines.node` range allows, or undefined when the range is
- * open-ended (`>=16` reaches versions still supported) or unreadable.
- * Handles `16`, `^16.2`, `~16`, `16.x`, `=16`, `<18`, `>=14 <18`, `14 - 16`, `a || b`.
- */
+/** Node majors that a bounded npm semver range allows. */
 export function enginesMajors(spec: string): number[] | undefined {
-  // Node majors stay far below this; a wider range reaches versions still supported, so says nothing.
-  const SPAN = 100;
-  const majors = new Set<number>();
-  for (const alt of spec.split("||").map((s) => s.trim())) {
-    if (!alt) return undefined;
-    const hyphen = /^v?(\d+)(?:\.[\dx*]+)*\s+-\s+v?(\d+)(?:\.[\dx*]+)*$/.exec(alt);
-    if (hyphen) {
-      const lo = Number(hyphen[1]), hi = Number(hyphen[2]);
-      if (!Number.isSafeInteger(lo) || !Number.isSafeInteger(hi) || hi - lo > SPAN) return undefined;
-      for (let m = lo; m <= hi; m++) majors.add(m);
-      continue;
-    }
-    const pinned = pinnedVersion(alt);
-    if (pinned) {
-      majors.add(Number(pinned.split(".")[0]));
-      continue;
-    }
-    let lo = 0;
-    let hi = Infinity;
-    for (const part of alt.split(/\s+/)) {
-      const m = /^(>=|>|<=|<)v?(\d+)(?:\.(\d+))?/.exec(part);
-      if (!m) return undefined;
-      const n = Number(m[2]);
-      if (!Number.isSafeInteger(n)) return undefined;
-      if (m[1]!.startsWith(">")) lo = Math.max(lo, n);
-      else {
-        const upper = m[1] === "<=" || Number(m[3]) > 0 ? n : n - 1;
-        hi = Math.min(hi, upper);
+  if (spec.length > 1024) return undefined;
+  try {
+    const { Range, minVersion } = load("semver") as typeof import("semver");
+    const majors = new Set<number>();
+    for (const comparators of new Range(spec).set) {
+      const upper = comparators.filter((c) => c.operator.startsWith("<") || (!c.operator && c.value))
+        .map((c) => c.semver.major);
+      const constraint = comparators.map((c) => c.value).join(" ");
+      const lower = minVersion(constraint)?.major;
+      if (lower === undefined) continue;
+      const highest = Math.min(...upper);
+      if (highest - lower > 100 || highest >= Number.MAX_SAFE_INTEGER) return undefined;
+      const alternative = new Range(constraint);
+      for (let major = lower; major <= highest; major++) {
+        const end = " <" + (major + 1) + ".0.0-0";
+        const starts = [major + ".0.0", ...comparators.flatMap(({ semver }) =>
+          semver.major === major && semver.prerelease.length ? [major + "." + semver.minor + "." + semver.patch + "-0"] : [])];
+        if (starts.some((start) => {
+          const version = minVersion(constraint + " >=" + start + end);
+          return version && alternative.test(version);
+        })) majors.add(major);
       }
     }
-    if (hi - lo > SPAN) return undefined;
-    for (let m = lo; m <= hi; m++) majors.add(m);
+    return majors.size ? [...majors].sort((a, b) => a - b) : undefined;
+  } catch {
+    return undefined;
   }
-  return majors.size ? [...majors].sort((a, b) => a - b) : undefined;
 }
 
 const DOCKERFILE = /^(Docker|Container)file(\..+)?$|\.(docker|container)file$/i;
@@ -73,18 +66,45 @@ function baseImages(text: string): Array<[Product, string]> {
   const args = new Map<string, string>();
   let beforeFirstStage = true;
   const images: Array<[Product, string]> = [];
-  for (const line of text.split("\n")) {
-    if (!/^[ \t]*FROM[ \t]/i.test(line)) {
+  const heredocs: Array<{ delimiter: string; stripTabs: boolean }> = [];
+  const escape = /^#[ \t]*escape[ \t]*=[ \t]*`[ \t]*(?:\r?\n|$)/i.test(text) ? "`" : "\\";
+  const expand = (value: string) => value.slice(0, 1024).replace(
+    /\$\{(\w+)(?:(:-|-)([^}]*))?\}|\$(\w+)/g, (whole, braced, operator, fallback, bare) => {
+      const value = args.get(braced ?? bare);
+      return operator && (value === undefined || (operator === ":-" && value === "")) ? fallback : value ?? whole;
+    },
+  );
+  let instruction = "";
+  for (const line of text.split(/\r?\n/)) {
+    const doc = heredocs[0];
+    if (doc) {
+      if ((doc.stripTabs ? line.replace(/^\t+/, "") : line) === doc.delimiter) heredocs.shift();
+      continue;
+    }
+    const part = (instruction ? line : line.trimStart()).trimEnd();
+    if (!part.trim() || part.trimStart().startsWith("#")) continue;
+    if (part.endsWith(escape)) {
+      instruction = (instruction + part.slice(0, -1)).slice(0, 1024);
+      continue;
+    }
+    const logical = (instruction + part).slice(0, 1024);
+    instruction = "";
+    if (/^(?:RUN|COPY)[ \t]/i.test(logical)) {
+      // Skip shell strings and escaped characters before looking for real redirects.
+      for (const m of logical.matchAll(/'[^']*'|"(?:\\.|[^"\\])*"|\\.|(?:^|[ \t])<<(-?)[ \t]*(?:'([^']+)'|"([^"]+)"|([^\s"'\\<>&;|]+))/g)) {
+        const delimiter = m[2] ?? m[3] ?? m[4];
+        if (delimiter) heredocs.push({ delimiter, stripTabs: Boolean(m[1]) });
+      }
+    }
+    if (!/^FROM[ \t]/i.test(logical)) {
       if (beforeFirstStage) {
-        const arg = /^[ \t]*ARG[ \t]+(\w+)=["']?([^\s"']{1,128})/i.exec(line);
-        if (arg) args.set(arg[1]!, arg[2]!);
+        const arg = /^ARG[ \t]+(\w+)=(?:"([^"]*)"|'([^']*)'|([^ \t]*))/i.exec(logical);
+        if (arg) args.set(arg[1]!, expand((arg[2] ?? arg[3] ?? arg[4])!).slice(0, 128));
       }
       continue;
     }
     beforeFirstStage = false;
-    // ARG defaults filled into this line only, and only short ones: an image reference is never long.
-    const from = line.slice(0, 1024).replace(/\$\{(\w+)(?::?-([^}]*))?\}|\$(\w+)/g, (all, braced, fallback, bare) => args.get(braced ?? bare) ?? fallback ?? all);
-    const m = /^[ \t]*FROM[ \t]+(?:--\S+[ \t]+)*(?:[\w.-]+(?::\d+)?\/)*(node|python):([\w.-]+)/i.exec(from);
+    const m = /^FROM[ \t]+(?:--\S+[ \t]+)*(?:[\w.-]+(?::\d+)?\/)*(node|python):([\w.-]+)(?=$|[ \t]|@)/i.exec(expand(logical));
     if (m) images.push([m[1]!.toLowerCase() as Product, m[2]!]);
   }
   return images;
@@ -92,49 +112,57 @@ function baseImages(text: string): Array<[Product, string]> {
 
 const WORKFLOW = /^\.github\/workflows\/[^/]+\.ya?ml$/;
 const DEVCONTAINER = /(^|\/)\.devcontainer(\/[^/]+)?\/devcontainer\.json$|(^|\/)\.devcontainer\.json$/;
-const IMAGE = /(?:[\w.-]+(?::\d+)?\/)*(node|python):([\w.-]+)/;
+const IMAGE = /^((?:[\w.-]+(?::\d+)?\/)*)(javascript-node|typescript-node|node|python):([\w.-]+)(?:@[\w:+.-]+)?$/;
 
-/**
- * What a workflow job runs on: the one version `actions/setup-node` or
- * `actions/setup-python` installs, and the `container` or `image` it runs in.
- * A matrix (`${{ matrix.node }}`, `[18, 20]`) tests a promise of compatibility,
- * like `engines`; it is not read.
- */
+function record(value: unknown): Record<string, unknown> {
+  return value && typeof value === "object" && !Array.isArray(value) ? value as Record<string, unknown> : {};
+}
+
+function containerVersion(value: unknown, devcontainer = false): [Product, string] | undefined {
+  if (typeof value !== "string") return undefined;
+  const match = IMAGE.exec(value.trim());
+  if (!match) return undefined;
+  const [, registry, image, tag] = match;
+  if (!devcontainer && image !== "node" && image !== "python") return undefined;
+  return [image === "python" ? "python" : "node", devcontainer && registry!.includes("devcontainers/") ? tag!.replace(/^\d+-(?=\d)/, "") : tag!];
+}
+
 function workflowRuntimes(text: string): Array<[Product, string]> {
+  let workflow: Record<string, unknown>;
+  try {
+    // Preserve scalar spelling, e.g. the unquoted Python version 3.10.
+    const { parse: parseYaml } = load("yaml") as typeof import("yaml");
+    workflow = record(parseYaml(text, { schema: "failsafe", maxAliasCount: 0 }));
+  } catch {
+    return [];
+  }
   const found: Array<[Product, string]> = [];
-  // An image reference or a version is never long.
-  const lines = text.split("\n").map((line) => line.slice(0, 1024));
-  lines.forEach((line, i) => {
-    const image = new RegExp(`^[ \\t]*(?:-[ \\t]+)?(?:container|image):[ \\t]*["']?${IMAGE.source}`).exec(line);
-    if (image) found.push([image[1] as Product, image[2]!]);
-    const setup = /^([ \t]*(?:-[ \t]+)?)uses:[ \t]*["']?actions\/setup-(node|python)@/.exec(line);
-    if (!setup) return;
-    // The step's own keys sit at the column of `uses`; the next step or job starts left of it, or with a dash there.
-    const column = setup[1]!.length;
-    for (const next of lines.slice(i + 1, i + 64)) {
-      const indent = /^[ \t]*/.exec(next)![0].length;
-      if (next.trim() && (indent < column || (indent === column && next.trimStart().startsWith("-")))) break;
-      const version = /^[ \t]*(node|python)-version:[ \t]*["']?([^"'\s#]+)/.exec(next);
-      if (version && version[1] === setup[2]) found.push([setup[2] as Product, version[2]!]);
+  for (const value of Object.values(record(workflow.jobs))) {
+    const job = record(value);
+    const image = containerVersion(typeof job.container === "string" ? job.container : record(job.container).image);
+    if (image) found.push(image);
+    if (!Array.isArray(job.steps)) continue;
+    for (const value of job.steps) {
+      const { uses, with: inputs } = record(value);
+      const action = typeof uses === "string" ? /^actions\/setup-(node|python)@\S+$/i.exec(uses) : undefined;
+      if (!action) continue;
+      const product = action[1]!.toLowerCase() as Product;
+      const version = record(inputs)[product + "-version"];
+      if (typeof version === "string" && !/[\r\n]/.test(version.trim())) found.push([product, version]);
     }
-  });
+  }
   return found;
 }
 
-/**
- * What a dev container runs: its image (the Dev Containers images tag the
- * runtime after their own version, `typescript-node:1-20-bullseye`) and the
- * version its node or python feature installs.
- */
 function devcontainerRuntimes(text: string): Array<[Product, string]> {
+  const config = record(parseJsonc(text));
   const found: Array<[Product, string]> = [];
-  const image = new RegExp(`"image"[ \\t]*:[ \\t]*"((?:[\\w.-]+(?::\\d+)?/)*)(javascript-node|typescript-node|node|python):([\\w.-]+)"`).exec(text);
-  if (image) {
-    const tag = image[1]!.includes("devcontainers/") ? image[3]!.replace(/^\d+-(?=\d)/, "") : image[3]!;
-    found.push([image[2] === "python" ? "python" : "node", tag]);
-  }
-  for (const m of text.matchAll(/"ghcr\.io\/devcontainers\/features\/(node|python)(?::\d+)?"[ \t]*:[ \t]*\{[^}]{0,1000}?"version"[ \t]*:[ \t]*"([^"]+)"/g)) {
-    found.push([m[1] as Product, m[2]!]);
+  const image = containerVersion(config.image, true);
+  if (image) found.push(image);
+  for (const [name, feature] of Object.entries(record(config.features))) {
+    const matched = /^ghcr\.io\/devcontainers\/features\/(node|python)(?::\d+)?$/.exec(name);
+    const version = record(feature).version;
+    if (matched && typeof version === "string") found.push([matched[1] as Product, version]);
   }
   return found;
 }
@@ -160,7 +188,14 @@ function findVersions(context: RuleValidatorContext, workflows: boolean, pkg: Re
   };
 
   for (const name of [".nvmrc", ".node-version"]) {
-    if (snapshot.exists(name)) add("node", read(at(name)).split(/\r?\n/)[0], name);
+    if (!snapshot.exists(name)) continue;
+    const text = read(at(name));
+    if (name === ".nvmrc") {
+      const versions = text.split(/\r?\n/).map((line) => line.split("#", 1)[0]!.trim()).filter(Boolean);
+      if (versions.length === 1) add("node", versions[0], name);
+    } else {
+      add("node", text.split(/\r?\n/)[0], name);
+    }
   }
   if (snapshot.exists(".python-version")) add("python", read(at(".python-version")).split(/\r?\n/)[0], ".python-version");
   if (snapshot.exists(".tool-versions")) {
@@ -184,28 +219,51 @@ function findVersions(context: RuleValidatorContext, workflows: boolean, pkg: Re
 
   if (pkg) {
     if (typeof pkg.volta?.node === "string") add("node", pkg.volta.node, "package.json (volta)");
-    const deps = { ...pkg.devDependencies, ...pkg.dependencies };
-    // Frameworks whose schedule names the package that carries their version.
-    for (const { product, dep } of FACT_EOL) {
-      if (!dep || typeof deps[dep] !== "string") continue;
-      const spec: string = deps[dep];
-      if (pinnedVersion(spec)) {
-        add(product, spec, "package.json");
-      } else if (/^[v\d~^<>=*xX][\da-z~^<>=*|.+\s-]*$/i.test(spec.trim())) {
-        // A range spanning release lines needs the version locked for this exact declaration.
-        const locked = lockedDependencies(root, context.lockfiles)?.get(dep);
-        if (locked?.specifier === spec) add(product, locked.version, "package.json");
+    const deps = { ...record(pkg.devDependencies), ...record(pkg.dependencies), ...record(pkg.optionalDependencies) };
+    for (const [name, spec] of Object.entries(deps)) {
+      if (typeof spec !== "string") continue;
+      const request = npmSpec(name, spec);
+      const source = request?.type === "alias" ? request.subSpec : request;
+      if (!source || !["version", "range", "tag"].includes(source.type)) continue;
+      const fact = FACT_EOL.find(({ dep }) => dep && dep === source.name);
+      if (!fact) continue;
+      const locked = lockedDependencies(root, context.lockfiles, context.workspaceRoot)?.get(name);
+      const resolved = locked?.specifier === spec
+        ? (load("semver") as typeof import("semver")).parse(locked.version)
+        : null;
+      if (resolved) {
+        add(fact.product, resolved.major + "." + resolved.minor, "package.json");
+      } else if (source.type !== "tag" && request?.type !== "alias") {
+        const pin = source.fetchSpec;
+        if (typeof pin === "string") add(fact.product, pin, "package.json");
       }
     }
   }
 
-  // Django pinned to one release: `django==4.2.11`, `Django==4.2.*`, `django~=4.2.0` — not ranges.
   for (const entry of snapshot.listDir(".")) {
     if (entry.isDir || !/^(requirements[\w.-]*\.txt|pyproject\.toml|Pipfile)$/.test(entry.name)) continue;
-    const m = /(?:^|["'\s])django[ \t]*(?:=[ \t]*["'][ \t]*)?(==|~=)[ \t]*(\d+\.\d+)(\.\d+|\.\*)?/im.exec(read(entry.absPath));
-    if (m && (m[1] === "==" || m[3])) add("django", m[2], entry.name);
+    for (const dependency of djangoDependencies(entry.name, read(entry.absPath))) {
+      const m = /^django[ \t]*(==|~=)[ \t]*(\d+\.\d+)(\.\d+|\.\*)?(?:[ \t]+#.*)?$/i.exec(dependency.trim());
+      if (m && (m[1] === "==" || /^\.\d+$/.test(m[3] ?? ""))) add("django", m[2], entry.name);
+    }
   }
   return found;
+}
+
+function djangoDependencies(file: string, text: string): string[] {
+  if (file.endsWith(".txt")) return text.split(/\r?\n/);
+  try {
+    const toml = (load("smol-toml") as typeof import("smol-toml")).parse(text);
+    const pep621 = record(toml.project).dependencies;
+    const tables = file === "Pipfile" ? [toml.packages, toml["dev-packages"]] : [record(record(toml.tool).poetry).dependencies];
+    const named = tables.flatMap((table) => Object.entries(record(table)).flatMap(([name, value]) => {
+      const spec = typeof value === "string" ? value : record(value).version;
+      return name.toLowerCase() === "django" && typeof spec === "string" ? ["django" + spec] : [];
+    }));
+    return [...(Array.isArray(pep621) ? pep621.filter((val): val is string => typeof val === "string") : []), ...named];
+  } catch {
+    return [];
+  }
 }
 
 /** Runtimes and frameworks past their published end of life. */
@@ -218,9 +276,10 @@ export function checkLifecycle(rule: LifecycleRule, context: RuleValidatorContex
     const date = eolDate(product, version);
     if (!hasEnded(date, today)) continue;
     const { label } = EOL[product];
-    const name = `${label} ${lineOf(product, version)}`;
+    const release = lineOf(product, version);
+    const name = `${label} ${release}`;
     context.rawIssues.push(issueFromRule(rule, {
-      path: `${resolve(context.root, file)}#eol:${product}`,
+      path: `${resolve(context.root, file)}#eol:${product}:${release}`,
       displayPath: file,
       label: name,
       message: date

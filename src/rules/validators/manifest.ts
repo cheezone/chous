@@ -1,16 +1,22 @@
 import { readText } from "../../fsutil";
+import { lstatSync } from "node:fs";
 import { resolve } from "node:path";
+import { createRequire } from "node:module";
+import { npmSpec } from "../../vfs/npm-spec";
+import { pnpmWorkspacePatterns, stringList } from "../../vfs/workspace-patterns";
 import type { LockfilesRule, ManifestRule, WorkspaceRule } from "../../types";
 import { LOCKFILES_BY_MANAGER } from "../../taste/js";
 import type { RuleValidatorContext } from "./types";
 import { issueFromRule } from "./types";
 
 type Manifest = Record<string, unknown> & { name?: string };
+const load = createRequire(import.meta.url);
 
 const DEP_FIELDS = ["dependencies", "devDependencies", "peerDependencies", "optionalDependencies"] as const;
 
 export function readManifest(path: string, raw?: string): Manifest | undefined {
   try {
+    if (raw === undefined && !lstatSync(path, { throwIfNoEntry: false })?.isFile()) return undefined;
     return JSON.parse(raw ?? readText(path)) as Manifest;
   } catch {
     return undefined;
@@ -46,30 +52,10 @@ export function checkLockfiles(rule: LockfilesRule, { snapshot, rawIssues }: Rul
   }));
 }
 
-/** The `packages` list of a pnpm-workspace.yaml, or undefined if there is none. */
-function pnpmWorkspaceList(path: string): string[] | undefined {
-  let text: string;
-  try {
-    text = readText(path);
-  } catch {
-    return undefined;
-  }
-  const lines = text.split(/\r?\n/);
-  const start = lines.findIndex((l) => /^packages\s*:/.test(l));
-  if (start < 0) return undefined;
-  const list: string[] = [];
-  for (const line of lines.slice(start + 1)) {
-    if (/^\S/.test(line)) break;
-    const m = /^\s*-\s*['"]?([^'"#]+?)['"]?\s*(#.*)?$/.exec(line);
-    if (m) list.push(m[1]!.trim());
-  }
-  return list;
-}
-
 /** package.json `workspaces`: an array, or Yarn's `{ packages: [...] }`. */
-function workspacesField(value: unknown): string[] | undefined {
+export function workspacesField(value: unknown): string[] | undefined {
   const list = Array.isArray(value) ? value : (value as { packages?: unknown } | undefined)?.packages;
-  return Array.isArray(list) ? list.map(String) : undefined;
+  return stringList(list);
 }
 
 function sameList(a: string[], b: string[]): boolean {
@@ -80,9 +66,13 @@ function sameList(a: string[], b: string[]): boolean {
 }
 
 /** `^3.4.0`, `=19.2.3`, `3.x`, `v2` → the major; ranges, tags, `link:`, `catalog:`… → undefined. */
-function majorOf(spec: string): string | undefined {
-  const m = spec.trim().match(/^[\^~=v]*\s*(\d+)(?:\.[\dx*]+){0,2}(?:-[\w.]+)?$/i);
-  return m?.[1];
+function majorOf(name: string, spec: string): string | undefined {
+  const request = npmSpec(name, spec);
+  if (request?.type !== "range" && request?.type !== "version") return undefined;
+  const { intersects, minVersion } = load("semver") as typeof import("semver");
+  const range = request.fetchSpec;
+  const first = minVersion(range);
+  return first && !intersects(range, `>=${first.major + 1}.0.0-0`, { includePrerelease: true }) ? String(first.major) : undefined;
 }
 
 /** Monorepo root: one major version per dependency across packages. */
@@ -129,7 +119,7 @@ export function checkWorkspace(rule: WorkspaceRule, context: RuleValidatorContex
         if (internal.has(name)) continue;
         if (typeof raw !== "string") continue; // a version is a string; anything else pins nothing
         const spec = raw;
-        const major = majorOf(spec);
+        const major = majorOf(name, spec);
         if (major === undefined) continue;
         const byMajor = majors.get(name) ?? new Map<string, Set<string>>();
         const specs = byMajor.get(major) ?? new Set<string>();
@@ -142,7 +132,7 @@ export function checkWorkspace(rule: WorkspaceRule, context: RuleValidatorContex
 
   // Two workspace lists that disagree. Both may exist on purpose (npm, Yarn and
   // Bun read package.json); pnpm reads only its own and warns when they differ.
-  const yamlList = pnpmWorkspaceList(resolve(root, "pnpm-workspace.yaml"));
+  const yamlList = pnpmWorkspacePatterns(resolve(root, "pnpm-workspace.yaml"));
   const rootPkg = manifests.find((m) => m.dir === ".")?.pkg;
   const jsonList = workspacesField(rootPkg?.workspaces);
   if (yamlList && jsonList && !sameList(yamlList, jsonList)) {

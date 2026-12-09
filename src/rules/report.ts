@@ -274,7 +274,11 @@ export function reportToJSON(result: LintResult, t: TFunction, version?: string)
       value: issue.value,
       rule: issue.ruleKind,
       taste: issue.ruleSource.taste,
-      path: issue.displayPath,
+      // Dependency names already have their own field in params. Keep the manifest path usable as a path.
+      path: (issue.ruleKind === "deps" || issue.ruleKind === "deprecated") && issue.label !== undefined
+        && issue.displayPath.endsWith(` (${issue.label})`)
+        ? issue.displayPath.slice(0, -issue.label.length - 3)
+        : issue.displayPath,
       message: formatIssueMessage(t, issue.message),
       key: issue.message.key,
       params: Object.fromEntries(Object.entries(issue.message.params ?? {}).map(([k, v]) => [k, typeof v === "object" ? t(v.t) : v])),

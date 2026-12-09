@@ -30,25 +30,10 @@ export function resolveEditedFile(filePath: string, root: string): string {
   return isAbsolute(filePath) ? filePath : resolve(root, filePath);
 }
 
-function relevantDirsFor(filePath: string, workspaceRoots: string[]): Set<string> | undefined {
-  const dirs = new Set<string>();
-  for (const root of workspaceRoots) {
-    const absFilePath = resolveEditedFile(filePath, root);
-    const relPath = relative(root, absFilePath);
-    if (relPath.startsWith("..") || isAbsolute(relPath)) continue;
-    const parts = relPath.split(sep).filter(Boolean);
-    for (let i = 0; i < parts.length; i++) {
-      const dir = parts.slice(0, i + 1).join("/");
-      if (dir && dir !== ".") dirs.add(dir);
-    }
-    if (parts.length > 1) {
-      const parentDir = parts.slice(0, -1).join("/");
-      if (parentDir && parentDir !== ".") dirs.add(parentDir);
-    }
-    dirs.add(".");
-    return dirs;
-  }
-  return undefined;
+function editedPathIn(root: string, absolutePath: string): string | undefined {
+  const rel = relative(root, absolutePath);
+  if (rel === ".." || rel.startsWith(".." + sep) || isAbsolute(rel)) return undefined;
+  return rel.split(sep).join("/");
 }
 
 export async function checkWorkspaces(opts: {
@@ -58,9 +43,17 @@ export async function checkWorkspaces(opts: {
 }): Promise<AgentCheckResult> {
   const { t } = getT(opts.lang);
   const issues: AgentIssue[] = [];
-  const relevantDirs = opts.editedFile ? relevantDirsFor(opts.editedFile, opts.workspaceRoots) : undefined;
+  const editedFile = opts.editedFile && opts.workspaceRoots.length
+    ? resolveEditedFile(opts.editedFile, opts.workspaceRoots[0]!)
+    : undefined;
 
   for (const root of opts.workspaceRoots) {
+    const edited = editedFile !== undefined ? editedPathIn(root, editedFile) : undefined;
+    if (editedFile !== undefined && edited === undefined) continue;
+    const topLevel = edited?.split("/", 1)[0];
+    const relevantDirs = topLevel && topLevel !== ".gitignore" && topLevel !== ".gitattributes"
+      ? new Set([".", topLevel])
+      : undefined;
     const result = await lintWorkspace({ root, relevantDirs });
     for (const issue of result.issues) {
       issues.push({
@@ -74,7 +67,7 @@ export async function checkWorkspaces(opts: {
     }
   }
 
-  return { issues, summary: formatAgentSummary(opts.lang, issues) };
+  return { issues, summary: formatAgentSummary(opts.lang, issues, opts.workspaceRoots.length > 1) };
 }
 
 /**
@@ -90,10 +83,11 @@ function agentItems(t: TFunction, issue: Parameters<typeof detailItems>[1]): str
 
 // The summary is read line by line: a name with a newline in it must not become two lines.
 // JSON keeps names as they are.
-function formatIssueBlock(t: TFunction, issues: AgentIssue[]): string[] {
+function formatIssueBlock(t: TFunction, issues: AgentIssue[], showRoot: boolean): string[] {
   const lines: string[] = [];
   for (const issue of issues) {
-    lines.push(`- ${visible(issue.displayPath)}: ${visible(issue.message)}`);
+    const location = showRoot ? `${issue.root}${sep}${issue.displayPath}` : issue.displayPath;
+    lines.push(`- ${visible(location)}: ${visible(issue.message)}`);
     if (issue.reason) lines.push(`  ${t("agent.reason", { reason: issue.reason })}`);
     const items = issue.items ?? [];
     for (const item of items.slice(0, SUMMARY_ITEM_LIMIT)) lines.push(`  - ${visible(item)}`);
@@ -102,15 +96,15 @@ function formatIssueBlock(t: TFunction, issues: AgentIssue[]): string[] {
   return lines;
 }
 
-export function formatAgentSummary(lang: string, issues: AgentIssue[]): string {
+export function formatAgentSummary(lang: string, issues: AgentIssue[], showRoot = false): string {
   const { t } = getT(lang);
   const lines = [t("agent.intro"), ""];
   const limited = issues.slice(0, SUMMARY_ISSUE_LIMIT);
   const smells = limited.filter((i) => i.verdict === "smell");
   const reviews = limited.filter((i) => i.verdict === "review");
 
-  if (smells.length) lines.push(t("agent.smells"), ...formatIssueBlock(t, smells), "");
-  if (reviews.length) lines.push(t("agent.review"), ...formatIssueBlock(t, reviews), "");
+  if (smells.length) lines.push(t("agent.smells"), ...formatIssueBlock(t, smells, showRoot), "");
+  if (reviews.length) lines.push(t("agent.review"), ...formatIssueBlock(t, reviews, showRoot), "");
   if (issues.length > SUMMARY_ISSUE_LIMIT) lines.push(`- ${t("report.more", { count: issues.length - SUMMARY_ISSUE_LIMIT })}`, "");
   lines.push(t("agent.fix"));
   return lines.join("\n");

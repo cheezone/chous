@@ -58,7 +58,9 @@
     "@commitlint/cli": "^21.3.0",
     "@commitlint/config-conventional": "^21.3.0",
     "@types/node": "^26.6.11",
+    "@types/npm-package-arg": "^6.1.4",
     "@types/picomatch": "^4.0.3",
+    "@types/semver": "^7.8.0",
     "changelogen": "^0.6.2",
     "commitlint-plugin-function-rules": "^5.0.1",
     "i18next": "^27.2.10",
@@ -88,9 +90,14 @@
     "docs/manifesto.zh.md"
   ],
   "dependencies": {
-    "@manypkg/get-packages": "^3.1.0",
+    "@manypkg/find-root": "^3.1.0",
     "ignore": "^7.0.17",
+    "npm-package-arg": "12.0.2",
+    "php-parser": "3.7.0",
     "picomatch": "^4.0.7",
-    "tinyglobby": "^0.2.17"
+    "semver": "7.8.6",
+    "smol-toml": "1.9.0",
+    "tinyglobby": "^0.2.17",
+    "yaml": "2.9.1"
   }
 }

@@ -1,13 +1,14 @@
-import { existsSync, readdirSync, realpathSync, statSync } from "node:fs";
-import { basename, join, resolve, sep } from "node:path";
+import { existsSync, lstatSync, readdirSync, realpathSync, statSync } from "node:fs";
+import { basename, isAbsolute, join, relative, resolve, sep } from "node:path";
 import ignore from "ignore";
 import picomatch from "picomatch";
 import { gitIgnorePatternsFrom, loadGitIgnorePatterns, readText, toDisplayPath, walkGlob } from "../fsutil";
-import { personalExcludes, tracked as gitTracked, undeclaredSubmodules } from "./git-index";
+import { repositoryIgnoreSettings, tracked as gitTracked, undeclaredSubmodules, type Tracked } from "./git-index";
 import { gitignoreMatcher } from "./gitignore";
 import { declaredNotOurs } from "./gitattributes";
 import { ARTIFACT_DIRS, NOT_OURS } from "../taste/hygiene";
 import type { PackageManagerName } from "../types";
+import { pnpmWorkspacePatterns, stringList } from "./workspace-patterns";
 
 const HARD_DIRS = new Set([".git", ".svn", ".hg", "node_modules", "dist", "build"]);
 
@@ -23,7 +24,7 @@ export function mayContainArtifacts(snapshot: WorkspaceSnapshot, absolute: strin
 const supportedIgnore = (pattern: string) => (pattern.match(/\*\*/g)?.length ?? 0) <= 3;
 
 /** Discover visible files and nested ignore files in the same directory read. */
-function walkTree(root: string, skip: string[]) {
+function walkTree(root: string, skip: string[], ignoreCase: boolean) {
   const files: string[] = [];
   const ignoreFiles = new Map<string, string[]>();
   const excluded = new Set(skip.map(normalizeRel));
@@ -46,7 +47,7 @@ function walkTree(root: string, skip: string[]) {
       if (local.length) {
         ignoreFiles.set(file, local);
         // A local exception can undo inherited rules. Leave those decisions to the full matcher.
-        const matcher = gitignoreMatcher(local);
+        const matcher = gitignoreMatcher(local, ignoreCase);
         prune = local.some((rule) => rule.startsWith("!")) ? [matcher] : [...prune, matcher];
       }
     }
@@ -102,15 +103,6 @@ export type WorkspaceInfo = {
   packages: string[];
   tool: string;
 };
-
-/** A file's size, or undefined when it cannot be read. */
-function sizeOf(path: string): number | undefined {
-  try {
-    return statSync(path).size;
-  } catch {
-    return undefined;
-  }
-}
 
 /** NOT_OURS, refined by what the repository declares in its .gitattributes files. */
 function notOursOf(byRel: Map<string, VfsEntry>): { test(rel: string): boolean } {
@@ -232,7 +224,7 @@ function collectScripts(value: unknown): Record<string, string> | undefined {
 
 export function readPackageManifestSnapshot(root: string): PackageManifestSnapshot {
   const pkgPath = resolve(root, "package.json");
-  if (!existsSync(pkgPath)) {
+  if (!lstatSync(pkgPath, { throwIfNoEntry: false })?.isFile()) {
     return { exists: false, path: pkgPath, manager: managerFromLockfile(root), deps: new Set(), depSections: new Map() };
   }
   try {
@@ -262,7 +254,9 @@ export function looksLikeMonorepo(root: string): boolean {
   if (existsSync(resolve(root, "nx.json"))) return true;
   if (existsSync(resolve(root, "turbo.json"))) return true;
   try {
-    const raw = readText(resolve(root, "package.json"));
+    const path = resolve(root, "package.json");
+    if (!lstatSync(path, { throwIfNoEntry: false })?.isFile()) return false;
+    const raw = readText(path);
     const pkg = JSON.parse(raw) as { workspaces?: unknown };
     return pkg.workspaces != null;
   } catch {
@@ -273,16 +267,36 @@ export function looksLikeMonorepo(root: string): boolean {
 async function listWorkspacePackages(root: string, skipDirs: string[] = []): Promise<WorkspaceInfo> {
   if (!looksLikeMonorepo(root)) return { packages: [], tool: "root" };
   try {
-    const { getPackages } = await import("@manypkg/get-packages");
-    const result = await getPackages(root);
-    if (resolve(result.rootDir) !== resolve(root)) return { packages: [], tool: result.tool.type };
-    const packages = result.packages
-      .map((p) => p.relativeDir.split(sep).join("/"))
+    const { DEFAULT_TOOLS } = await import("@manypkg/find-root");
+    const own = JSON.parse(readPackageManifestSnapshot(root).raw || "null") as { workspaces?: unknown } | null;
+    const npm = stringList(own?.workspaces);
+    const pnpm = pnpmWorkspacePatterns(resolve(root, "pnpm-workspace.yaml"));
+    // Use Manypkg's tool order, but only look for declarations at this scan root.
+    const matches = await Promise.all(DEFAULT_TOOLS.map(async (tool) => {
+      if (tool.type === "pnpm") return pnpm ? tool : undefined;
+      if (tool.type === "npm") return npm && existsSync(resolve(root, "package-lock.json")) ? tool : undefined;
+      return await tool.isMonorepoRoot(root) ? tool : undefined;
+    }));
+    const workspaceTool = matches.find(Boolean) ?? (npm ? DEFAULT_TOOLS.find((tool) => tool.type === "npm") : undefined);
+    if (!workspaceTool) return { packages: [], tool: "root" };
+    const physicalRoot = realpathSync(root);
+    // npm and pnpm use directory globs. Use Manypkg's glob options and inspect
+    // member paths before touching their manifests. Rules read each member later.
+    const patterns = workspaceTool.type === "pnpm" ? pnpm : workspaceTool.type === "npm" ? npm : undefined;
+    const dirs = patterns ? await walkGlob(patterns.filter((p) => {
+      const path = p.replace(/^!+/, "");
+      return !isAbsolute(path) && !path.split(/[\\/]/).includes("..");
+    }), { cwd: root, onlyDirectories: true, followSymbolicLinks: false, ignore: ["**/node_modules"], expandDirectories: false })
+      : (await workspaceTool.getPackages(root)).packages.map((p) => p.relativeDir);
+    const packages = dirs
+      .map((dir) => relative(root, resolve(root, dir)).split(sep).join("/"))
       // `packages: ['../*']` lists projects outside the root: not this repository's to lint.
       .filter((rel) => Boolean(rel) && rel !== "." && !rel.startsWith("../") && !rel.startsWith("/"))
       .filter((rel) => !skipDirs.some((dir) => rel === dir || rel.startsWith(dir + "/")))
+      .filter((rel) => physicallyInside(physicalRoot, resolve(root, rel)))
+      .filter((rel) => lstatSync(resolve(root, rel, "package.json"), { throwIfNoEntry: false })?.isFile())
       .sort();
-    return { packages, tool: result.tool.type };
+    return { packages, tool: workspaceTool.type };
   } catch {
     return { packages: [], tool: "root" };
   }
@@ -403,7 +417,27 @@ export type BuildSnapshotOptions = {
   rootOnly?: boolean;
   /** When set, only scan these relative directories (plus root). */
   relevantDirs?: Set<string>;
+  gitIndex?: Tracked;
+  gitRoot?: string;
 };
+
+/** A selected path and its descendants. Root files supply project context. */
+export function inScanScope(path: string, relevantDirs?: ReadonlySet<string>): boolean {
+  if (!relevantDirs?.size || !path.includes("/")) return true;
+  for (const dir of relevantDirs) {
+    if (dir !== "." && (path === dir || path.startsWith(dir + "/"))) return true;
+  }
+  return false;
+}
+
+function physicallyInside(physicalRoot: string, path: string): boolean {
+  try {
+    const rel = relative(physicalRoot, realpathSync(path));
+    return Boolean(rel) && !isAbsolute(rel) && rel !== ".." && !rel.startsWith(".." + sep);
+  } catch {
+    return false;
+  }
+}
 
 /**
  * Single-pass workspace snapshot: VFS index + package.json + monorepo packages.
@@ -411,6 +445,9 @@ export type BuildSnapshotOptions = {
  */
 export async function buildWorkspaceSnapshot(opts: BuildSnapshotOptions): Promise<WorkspaceSnapshot> {
   const { root, rootOnly, relevantDirs } = opts;
+  const physicalRoot = realpathSync(root);
+  const contains = (path: string) => physicallyInside(physicalRoot, path);
+  const ignoreSettings = repositoryIgnoreSettings(opts.gitRoot ?? root);
   // A glob pattern matches its own syntax: a folder named `a[1]` must not become a character class.
   const literalDir = (dir: string) => normalizeRel(dir).replace(/[\\*?[\]{}()!]/g, "\\$&");
   const skip = (opts.skipDirs ?? []).map((dir) => `${literalDir(dir)}/**`);
@@ -426,14 +463,14 @@ export async function buildWorkspaceSnapshot(opts: BuildSnapshotOptions): Promis
         walkGlob(globPattern, globOptions),
         walkGlob(rootOnly ? "*" : globPattern, { ...globOptions, onlyDirectories: true }),
       ]).then(([patterns, files, dirs]) => ({ patterns, files, dirs, free: undefined }))
-    : { ...walkTree(root, opts.skipDirs ?? []), dirs: [] };
+    : { ...walkTree(root, opts.skipDirs ?? [], ignoreSettings.ignoreCase), dirs: [] };
   const [{ patterns, files: fileMatches, dirs: dirMatches, free }, workspace] = await Promise.all([
     entries, listWorkspacePackages(root, opts.skipDirs),
   ]);
   const safePatterns = shallow ? patterns.filter(supportedIgnore) : patterns;
-  const gitignore = gitignoreMatcher(safePatterns);
+  const gitignore = gitignoreMatcher(safePatterns, ignoreSettings.ignoreCase);
   // What git tracks is committed, whatever .gitignore says: a force-added file counts.
-  const index = shallow || rootOnly ? undefined : gitTracked(root);
+  const index = rootOnly ? undefined : opts.gitIndex ?? gitTracked(root);
   const tracked = index?.files;
   const trackedDirs = new Set<string>();
   for (const rel of tracked ?? []) {
@@ -446,14 +483,14 @@ export async function buildWorkspaceSnapshot(opts: BuildSnapshotOptions): Promis
   // This machine's own excludes (.git/info/exclude, core.excludesFile) hide untracked files, as in `git status`;
   // they never make a committed file "ignored": that is the repository's .gitignore alone.
   // One list in git's order, so a `!` in .gitignore takes back what info/exclude hides.
-  const personal = personalExcludes(root);
-  const untracked = personal.length ? gitignoreMatcher([...personal, ...safePatterns]) : gitignore;
+  const personal = opts.gitIndex ? [] : ignoreSettings.patterns;
+  const untracked = personal.length ? gitignoreMatcher([...personal, ...safePatterns], ignoreSettings.ignoreCase) : gitignore;
   const ig = { ignores: (rel: string) => !(tracked?.has(rel) || trackedDirs.has(rel)) && untracked.ignores(rel) };
   const ignoredTracked = new Map<string, string[]>();
   for (const rel of tracked ?? []) {
-    if (!gitignore.ignores(rel)) continue;
+    if (!inScanScope(rel, relevantDirs) || !gitignore.ignores(rel)) continue;
     // A directory's own .gitignore, or an empty placeholder, keeps the directory and commits nothing.
-    if (rel === ".gitignore" || rel.endsWith("/.gitignore") || sizeOf(resolve(root, rel)) === 0) continue;
+    if (rel === ".gitignore" || rel.endsWith("/.gitignore") || index?.emptyFiles?.has(rel)) continue;
     let at = rel;
     for (let i = rel.indexOf("/"); i > 0; i = rel.indexOf("/", i + 1)) {
       if (gitignore.ignores(`${rel.slice(0, i)}/`)) {
@@ -501,15 +538,15 @@ export async function buildWorkspaceSnapshot(opts: BuildSnapshotOptions): Promis
   for (const rel of fileMatches) addFile(rel);
   // Tracked files the walk skipped: under node_modules/, dist/ or build/ (never walked, for speed).
   for (const rel of tracked ?? []) {
-    if (byRel.has(rel)) continue;
+    if (byRel.has(rel) || !inScanScope(rel, relevantDirs)) continue;
     const abs = resolve(root, rel);
-    if (existsSync(abs)) addFile(rel);
+    if (contains(abs)) addFile(rel);
   }
   // Tracked symlinks pointing inside the repository: tools read through them (CLAUDE.md -> AGENTS.md,
   // .cursor/rules -> ../agents/rules), so chous does too. Anything else (/, ~, a device) is never followed.
   if (index?.links.size) {
-    const realRoot = realpathSync(root);
     for (const rel of index.links) {
+      if (!inScanScope(rel, relevantDirs)) continue;
       const abs = resolve(root, rel);
       let real: string;
       try {
@@ -517,7 +554,7 @@ export async function buildWorkspaceSnapshot(opts: BuildSnapshotOptions): Promis
       } catch {
         continue; // dangling
       }
-      if (!real.startsWith(realRoot + sep)) continue;
+      if (!contains(real)) continue;
       const stat = statSync(real);
       if (stat.isFile()) addFile(rel);
       else if (stat.isDirectory()) {
@@ -528,6 +565,7 @@ export async function buildWorkspaceSnapshot(opts: BuildSnapshotOptions): Promis
   }
 
   for (const pkg of workspace.packages) {
+    if (!inScanScope(pkg + "/", relevantDirs)) continue;
     const pkgAbs = resolve(root, pkg);
     if (!byRel.has(pkg) && existsSync(pkgAbs)) ensureDir(pkgAbs, normalizeRel(pkg));
     if (!shallow) continue;
@@ -543,7 +581,7 @@ export async function buildWorkspaceSnapshot(opts: BuildSnapshotOptions): Promis
   const snapshot = snapshotFrom(root, byRel, {
     workspace, ig, notOurs: notOursOf(byRel), manifest: readPackageManifestSnapshot(root),
     tracked,
-    ...(index ? { checkout: {
+    ...(index && !shallow && !opts.gitIndex ? { checkout: {
       longPaths: index.longPaths,
       undeclaredSubmodules: undeclaredSubmodules(root, index),
     } } : {}),

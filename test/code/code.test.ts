@@ -33,7 +33,7 @@ const EXPECTED: Record<string, Array<[string, string]>> = {
   ],
   garbage: [
     ["moment", "package.json"],
-    ["node-sass 9.0.0, deprecated by its authors on npm", "package.json"],
+    ["node-sass 9.0.0, marked deprecated in the lockfile", "package.json"],
   ],
   js: [["mixed naming styles", "src/"]],
   monorepo: [

@@ -4,6 +4,8 @@ import { dirname, join } from "node:path";
 import { tmpdir } from "node:os";
 import { parseNpmLock, parsePnpmLock } from "../../src/vfs/lockfile";
 import { lintWorkspace } from "../../src/rules/lint";
+import { getT } from "../../src/i18n";
+import { reportToJSON } from "../../src/rules/report";
 
 const PNPM = `---
 lockfileVersion: '9.0'
@@ -132,6 +134,26 @@ describe("lockfiles", () => {
     const [issue] = (await lintWorkspace({ root })).issues.filter((i) => i.ruleKind === "deprecated");
     expect(String(issue!.message.params?.message)).toHaveLength(300);
     expect(issue!.details).toEqual({ message: words });
+  });
+
+  it("keeps a scoped dependency name separate from its workspace manifest path in JSON", async () => {
+    const root = mkdtempSync(join(tmpdir(), "chous-lock-scoped-"));
+    const member = join(root, "packages", "app");
+    const name = "@scope/retired";
+    const dependencies = { [name]: "1.0.0" };
+    mkdirSync(member, { recursive: true });
+    writeFileSync(join(root, "package.json"), JSON.stringify({ name: "root", private: true }));
+    writeFileSync(join(root, "pnpm-workspace.yaml"), "packages:\n  - packages/*\n");
+    writeFileSync(join(member, "package.json"), JSON.stringify({ name: "app", dependencies }));
+    writeFileSync(join(member, "package-lock.json"), JSON.stringify({
+      lockfileVersion: 3,
+      packages: { "": { dependencies }, [`node_modules/${name}`]: { version: "1.0.0", deprecated: "retired" } },
+    }));
+
+    const report = reportToJSON(await lintWorkspace({ root }), getT("en").t);
+    const finding = report.findings.find(({ key }) => key === "issue.deps.deprecated");
+    expect(finding).toMatchObject({ path: "packages/app/package.json", params: { name } });
+    expect(finding?.message).toContain(name);
   });
 });
 

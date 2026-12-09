@@ -1,4 +1,6 @@
-import { readFileSync } from "node:fs";
+import { lstatSync, mkdirSync, mkdtempSync, renameSync, rmdirSync, unlinkSync, writeFileSync } from "node:fs";
+import { dirname, join } from "node:path";
+import { readText, READ_LIMIT } from "../fsutil";
 
 function isObject(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
@@ -7,12 +9,33 @@ function isObject(value: unknown): value is Record<string, unknown> {
 /** Only a missing file starts empty. An existing configuration must be safe to merge. */
 export function readHookSettings(path: string): Record<string, unknown> | undefined {
   try {
-    const settings: unknown = JSON.parse(readFileSync(path, "utf8"));
+    const parent = lstatSync(dirname(path), { throwIfNoEntry: false });
+    if (parent && !parent.isDirectory()) return undefined;
+    const file = lstatSync(path, { throwIfNoEntry: false });
+    if (!file) return {};
+    if (!file.isFile() || file.size > READ_LIMIT) return undefined;
+    const settings: unknown = JSON.parse(readText(path));
     if (isObject(settings) && (settings.hooks === undefined || isObject(settings.hooks))) return settings;
-  } catch (error) {
-    if ((error as NodeJS.ErrnoException).code === "ENOENT") return {};
-  }
+  } catch { /* invalid or unreadable settings */ }
   return undefined;
+}
+
+/** Write beside the target so an interrupted write leaves existing settings intact. */
+export function writeHookSettings(path: string, settings: Record<string, unknown>): void {
+  const dir = dirname(path);
+  mkdirSync(dir, { recursive: true });
+  const parent = lstatSync(dir);
+  const file = lstatSync(path, { throwIfNoEntry: false });
+  if (!parent.isDirectory() || (file && !file.isFile())) throw new Error("Invalid hook settings path");
+  const temporary = mkdtempSync(join(dir, ".chous-"));
+  const pending = join(temporary, "settings.json");
+  try {
+    writeFileSync(pending, JSON.stringify(settings, null, 2) + "\n", { mode: file?.mode ?? 0o666 });
+    renameSync(pending, path);
+  } finally {
+    if (lstatSync(pending, { throwIfNoEntry: false })) unlinkSync(pending);
+    rmdirSync(temporary);
+  }
 }
 
 type Hook = { command?: string };

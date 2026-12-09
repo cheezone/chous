@@ -8,7 +8,8 @@
  * kept apart: chous follows one only where it points inside the repository.
  */
 import { execFileSync, spawnSync } from "node:child_process";
-import { statSync } from "node:fs";
+import { createHash } from "node:crypto";
+import { realpathSync, statSync } from "node:fs";
 import { homedir } from "node:os";
 import { appendGitIgnoreFile, readBytes, readText, READ_LIMIT } from "../fsutil";
 import { resolve, sep } from "node:path";
@@ -26,17 +27,30 @@ function gitDir(root: string): string | undefined {
   }
 }
 
-/** `extensions.objectFormat = sha256` makes object names 32 bytes, not 20. */
-function hashSize(dir: string): number {
-  try {
-    return /objectformat[ \t]*=[ \t]*sha256/i.test(readText(resolve(dir, "config"), 1024 * 1024)) ? 32 : 20;
-  } catch {
-    return 20;
-  }
+function commonDir(dir: string): string {
+  const common = readText(resolve(dir, "commondir"), 4096).trim();
+  return common ? resolve(dir, common) : dir;
 }
 
-type Tracked = {
+/** `extensions.objectFormat = sha256` makes object names 32 bytes, not 20. */
+function hashSize(dir: string): number {
+  const config = readText(resolve(commonDir(dir), "config"), 1024 * 1024);
+  let extensions = false;
+  let size = 20;
+  for (const line of config.split(/\r?\n/)) {
+    if (/^[ \t]*\[/.test(line)) extensions = /^[ \t]*\[[ \t]*extensions[ \t]*\]/i.test(line);
+    else if (extensions) {
+      const setting = /^[ \t]*objectformat[ \t]*=[ \t]*("sha256"|sha256|"sha1"|sha1)[ \t]*(?:[;#].*)?$/i.exec(line);
+      if (setting) size = /sha256/i.test(setting[1]!) ? 32 : 20;
+    }
+  }
+  return size;
+}
+
+export type Tracked = {
   files: Set<string>;
+  /** Stage-zero regular files with the empty blob as their content. */
+  emptyFiles?: Set<string>;
   links: Set<string>;
   gitlinks: Set<string>;
   longPaths: string[];
@@ -44,6 +58,11 @@ type Tracked = {
   modulesBlob?: string | null;
 };
 const emptyIndex = (): Tracked => ({ files: new Set(), links: new Set(), gitlinks: new Set(), longPaths: [] });
+const emptySha1 = createHash("sha1").update("blob 0\0").digest();
+const emptySha256 = createHash("sha256").update("blob 0\0").digest();
+const emptyBlobIds = new Set([emptySha1.toString("hex"), emptySha256.toString("hex")]);
+
+export const isEmptyGitBlob = (oid: string): boolean => emptyBlobIds.has(oid);
 
 function addTracked(result: Tracked, mode: number, path: string, stage: number): void {
   if (!path || /^\/|(^|\/)\.\.(\/|$)/.test(path)) return;
@@ -74,8 +93,10 @@ function expandedIndex(root: string, dir: string): Tracked | undefined {
       const path = entry.slice(tab + 1);
       const stage = Number(entry[tab - 1]);
       const mode = parseInt(entry.slice(0, 6), 8);
+      const oid = entry.slice(7, tab - 2);
       addTracked(result, mode, path, stage);
-      if (path === ".gitmodules") result.modulesBlob = stage === 0 && mode >>> 12 === 0o10 ? entry.slice(7, tab - 2) : null;
+      if (stage === 0 && result.files.has(path) && isEmptyGitBlob(oid)) (result.emptyFiles ??= new Set()).add(path);
+      if (path === ".gitmodules") result.modulesBlob = stage === 0 && mode >>> 12 === 0o10 ? oid : null;
     }
     return result;
   } catch {
@@ -97,53 +118,68 @@ export function tracked(root: string): Tracked | undefined {
   const count = buf.readUInt32BE(8);
   if (version < 2 || version > 4) return undefined;
   const hash = hashSize(dir);
+  const contentEnd = buf.length - hash;
+  if (contentEnd < 12) return undefined;
+  const checksum = buf.subarray(contentEnd);
+  // Git writes a zero-filled trailer when index.skipHash is enabled.
+  if (!checksum.every((byte) => byte === 0)
+    && !createHash(hash === 32 ? "sha256" : "sha1").update(buf.subarray(0, contentEnd)).digest().equals(checksum)) return undefined;
   const fixed = 40 + hash; // ctime, mtime, dev, ino, mode, uid, gid, size, object name
+  const emptyBlob = hash === 32 ? emptySha256 : emptySha1;
   const result = emptyIndex();
   let offset = 12;
   let previous: Buffer = Buffer.alloc(0);
   for (let i = 0; i < count; i++) {
     const start = offset;
-    if (offset + fixed + 2 > buf.length) return undefined;
+    if (offset + fixed + 2 > contentEnd) return undefined;
     const mode = buf.readUInt32BE(offset + 24);
     const flags = buf.readUInt16BE(offset + fixed);
     offset += fixed + 2;
     if (version >= 3 && flags & 0x4000) offset += 2; // extended flags
+    if (offset >= contentEnd) return undefined;
     let path: string;
     if (version === 4) {
       // Strip N bytes from the previous path, then append the NUL-terminated rest.
       let byte = buf[offset++]!;
       let strip = byte & 0x7f;
       while (byte & 0x80) {
+        if (offset >= contentEnd) return undefined;
         byte = buf[offset++]!;
         strip = (strip + 1) * 128 + (byte & 0x7f);
         if (strip > previous.length) return undefined;
       }
       const end = buf.indexOf(0, offset);
-      if (end < 0 || strip > previous.length) return undefined;
+      if (end < 0 || end >= contentEnd || strip > previous.length) return undefined;
       // Git can share part of a UTF-8 character between adjacent names.
       previous = Buffer.concat([previous.subarray(0, previous.length - strip), buf.subarray(offset, end)]);
       path = previous.toString("utf8");
       offset = end + 1;
     } else {
       const end = buf.indexOf(0, offset);
-      if (end < 0) return undefined;
+      if (end < 0 || end >= contentEnd) return undefined;
       path = buf.toString("utf8", offset, end);
       // Entries are padded with NULs to a multiple of 8 bytes.
       offset = start + ((end - start + 8) & ~7);
+      if (offset > contentEnd) return undefined;
     }
     const stage = (flags >> 12) & 3;
     addTracked(result, mode, path, stage);
+    if (stage === 0 && buf[start + 40] === emptyBlob[0] && result.files.has(path)
+      && buf.subarray(start + 40, start + fixed).equals(emptyBlob)) (result.emptyFiles ??= new Set()).add(path);
     if (path === ".gitmodules") result.modulesBlob = stage === 0 && mode >>> 12 === 0o10 ? buf.toString("hex", start + 40, start + fixed) : null;
   }
   // Extensions follow all entries and precede the trailing index checksum.
-  while (offset + 8 <= buf.length - hash) {
+  let needsExpansion = false;
+  while (offset < contentEnd) {
+    if (offset + 8 > contentEnd) return undefined;
     const size = buf.readUInt32BE(offset + 4);
-    if (offset + 8 + size > buf.length - hash) return undefined;
+    if (offset + 8 + size > contentEnd) return undefined;
     const signature = buf.toString("latin1", offset, offset + 4);
-    if (signature === "link" || signature === "sdir") return expandedIndex(root, dir);
+    if (signature === "link" || signature === "sdir") needsExpansion = true;
+    else if (!/^[A-Z]/.test(signature)) return undefined; // Unknown mandatory extension.
     offset += 8 + size;
   }
-  return result;
+  return needsExpansion ? expandedIndex(root, dir) : result;
 }
 
 /** Compare gitlinks with the same index's .gitmodules, including in a sparse checkout. */
@@ -208,20 +244,72 @@ export function indexedConflictMarkers(root: string): Map<string, number> {
   return found;
 }
 
-/** `excludesFile` in a config file's `[core]` section; the last one wins, as in git. */
-function excludesFileIn(config: string): string | undefined {
+type IgnoreConfig = { excludesFile?: string; ignoreCase?: string };
+
+/** Read ordinary assignments without launching a process on every scan. */
+function readIgnoreConfig(config: string, settings: IgnoreConfig, gitDirs: string[]): boolean {
   let core = false;
-  let found: string | undefined;
+  let simple = true;
   for (const raw of config.split(/\r?\n/)) {
     const line = raw.trim();
-    const section = /^\[([^\]\s"]+)/.exec(line);
-    if (section) core = section[1]!.toLowerCase() === "core";
-    else if (core) {
-      const m = /^excludesfile[ \t]*=[ \t]*(.*)$/i.exec(line);
-      if (m) found = m[1]!.replace(/^"(.*)"$/, "$1").trim();
+    const section = /^\[[ \t]*([^\]\s".]+)/.exec(line)?.[1]?.toLowerCase();
+    if (section) {
+      if (section === "include") simple = false;
+      if (section === "includeif") {
+        // Only skip conditions whose literal absolute prefix cannot match
+        // either spelling of the Git directory. Git evaluates the rest.
+        const condition = /^\[includeIf[ \t]+"gitdir(\/i)?:([^"\\?*[\]]+\/)"\][ \t]*(?:[#;].*)?$/i.exec(line);
+        const prefix = condition?.[2];
+        const absolute = sep === "\\" ? /^[a-z]:\//i : /^\//;
+        if (!prefix || !absolute.test(prefix) || prefix.includes("//") || /(?:^|\/)\.{1,2}\//.test(prefix) ||
+          !gitDirs.length || !gitDirs.every((path) => absolute.test(path))) {
+          simple = false;
+        } else {
+          const fold = (path: string) => condition?.[1] || sep === "\\" ? path.toLowerCase() : path;
+          if (gitDirs.some((path) => fold(path).startsWith(fold(prefix)))) simple = false;
+        }
+      }
+      core = /^\[[ \t]*core[ \t]*\]/i.test(line);
+    } else if (core) {
+      const assignment = /^(ignorecase|excludesfile)(?:[ \t]*=[ \t]*(.*))?$/i.exec(line);
+      if (!assignment) continue;
+      const value = assignment[2];
+      if (value !== undefined && /["\\;#]/.test(value)) simple = false;
+      if (assignment[1]!.toLowerCase() === "ignorecase") settings.ignoreCase = value ?? "true";
+      else settings.excludesFile = value?.replace(/^"(.*)"$/, "$1");
     }
   }
-  return found;
+  return simple;
+}
+
+const ignoreConfigKey = /^(?:core\.(?:ignorecase|excludesfile)|include(?:if\..+)?\.path|extensions\.worktreeconfig)$/i;
+
+function hasIgnoreConfigOverrides(env: NodeJS.ProcessEnv): boolean {
+  if (env.GIT_CONFIG_COUNT && Object.keys(env).some((key) => /^GIT_CONFIG_KEY_\d+$/i.test(key) && ignoreConfigKey.test(env[key] ?? ""))) return true;
+  // Git serializes `-c` settings as single-quoted keys or whole assignments.
+  if (!env.GIT_CONFIG_PARAMETERS) return false;
+  return /(?:core\.(?:ignorecase|excludesfile)|include(?:if\.[^\n]+)?\.path|extensions\.worktreeconfig)(?:'|=)/i.test(env.GIT_CONFIG_PARAMETERS);
+}
+
+function gitIgnoreConfig(root: string, dir: string, env: NodeJS.ProcessEnv): IgnoreConfig | undefined {
+  const git = gitExecutable();
+  if (!git) return undefined;
+  const gitEnv: NodeJS.ProcessEnv = { ...env, GIT_NO_LAZY_FETCH: "1", GIT_ALLOW_PROTOCOL: "" };
+  for (const key of Object.keys(gitEnv)) if (key.toUpperCase() === "GIT_CONFIG") delete gitEnv[key];
+  const result = spawnSync(git, ["--git-dir", dir, "--work-tree", root, "config", "--includes", "--null",
+    "--get-regexp", "^core\\.(ignorecase|excludesfile)$"], {
+    cwd: root, env: gitEnv, encoding: "utf8", windowsHide: true, timeout: 1_000, maxBuffer: READ_LIMIT,
+  });
+  if (result.status !== 0) return undefined;
+  const settings: IgnoreConfig = {};
+  for (const entry of result.stdout.split("\0")) {
+    const newline = entry.indexOf("\n");
+    const key = newline < 0 ? entry : entry.slice(0, newline);
+    const value = newline < 0 ? undefined : entry.slice(newline + 1);
+    if (key === "core.ignorecase") settings.ignoreCase = value ?? "true";
+    else if (key === "core.excludesfile") settings.excludesFile = value;
+  }
+  return settings;
 }
 
 /**
@@ -231,24 +319,35 @@ function excludesFileIn(config: string): string | undefined {
  * files only: what is committed stays what the repository says. Patterns are
  * relative to `root`, the repository's top level; none outside a repository.
  */
-export function personalExcludes(root: string, env: NodeJS.ProcessEnv = process.env): string[] {
+export function repositoryIgnoreSettings(root: string, env: NodeJS.ProcessEnv = process.env): { ignoreCase: boolean; patterns: string[] } {
   const dir = gitDir(root);
-  if (!dir) return [];
+  if (!dir) return { ignoreCase: true, patterns: [] };
   // A linked worktree keeps info/ in the main repository's git directory.
-  const common = readText(resolve(dir, "commondir"), 4096).trim();
-  const shared = common ? resolve(dir, common) : dir;
+  const shared = commonDir(dir);
   const home = env.HOME || env.USERPROFILE || homedir();
   const xdg = env.XDG_CONFIG_HOME || resolve(home, ".config");
   // Global, then the repository's own config: a later setting wins. GIT_CONFIG_GLOBAL replaces the global files, as in git.
   const globals = env.GIT_CONFIG_GLOBAL ? [resolve(env.GIT_CONFIG_GLOBAL)] : [resolve(xdg, "git/config"), resolve(home, ".gitconfig")];
-  let excludes: string | undefined;
-  for (const config of [...globals, resolve(shared, "config")]) {
-    excludes = excludesFileIn(readText(config, 1024 * 1024)) ?? excludes;
+  const local = readText(resolve(shared, "config"), 1024 * 1024);
+  const configs = [...globals.map((path) => readText(path, 1024 * 1024)), local];
+  if (env.GIT_CONFIG_SYSTEM && !env.GIT_CONFIG_NOSYSTEM) configs.unshift(readText(resolve(env.GIT_CONFIG_SYSTEM), 1024 * 1024));
+  const simple: IgnoreConfig = {};
+  let gitDirs: string[] = [];
+  if (configs.some((config) => /\[includeif\b/i.test(config))) {
+    try {
+      gitDirs = [dir, realpathSync(dir)].map((p) => p.split(sep).join("/").replace(/\/+$/, "") + "/");
+    } catch { /* leave conditional config to Git */ }
   }
-  const global = excludes ? resolve(root, excludes.replace(/^~(?=$|[\\/])/, home)) : resolve(xdg, "git/ignore");
+  const requiresGit = configs.map((config) => readIgnoreConfig(config, simple, gitDirs)).includes(false)
+    || hasIgnoreConfigOverrides(env) || /^[ \t]*worktreeconfig(?:[ \t]*=|[ \t]*$)/im.test(local);
+  const { excludesFile, ignoreCase } = (requiresGit ? gitIgnoreConfig(root, dir, env) : undefined) ?? simple;
+  const global = excludesFile !== undefined ? resolve(root, excludesFile.replace(/^~(?=$|[\\/])/, home)) : resolve(xdg, "git/ignore");
   // Lowest precedence first, as git reads them: the global file, then info/exclude; .gitignore files come after both.
   const patterns: string[] = [];
   for (const file of [global, resolve(shared, "info/exclude")]) appendGitIgnoreFile(patterns, readText(file, 1024 * 1024), "");
-  return patterns;
+  const ignoreCaseValue = ignoreCase?.trim();
+  return { ignoreCase: /^(?:yes|on|true|[+-]?(?:0*[1-9]\d*|0x0*[1-9a-f][\da-f]*))$/i.test(ignoreCaseValue ?? ""), patterns };
 }
+
+export const personalExcludes = (root: string, env: NodeJS.ProcessEnv = process.env): string[] => repositoryIgnoreSettings(root, env).patterns;
 

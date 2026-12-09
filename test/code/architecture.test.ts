@@ -275,8 +275,11 @@ describe("workspace versions", () => {
     write("package.json", { name: "root", private: true });
     write("packages/ax-code/package.json", { name: "ax-code" });
     write("packages/integration-vscode/package.json", { name: "ax-code" });
+    write("packages/unnamed/package.json", { private: true });
 
-    const duplicates = (await lintWorkspace({ root: dir })).issues.filter((i) => i.message.key === "issue.workspace.duplicateNames");
+    const { issues, workspacePackages } = await lintWorkspace({ root: dir });
+    expect(workspacePackages).toContain("packages/unnamed");
+    const duplicates = issues.filter((i) => i.message.key === "issue.workspace.duplicateNames");
     expect(duplicates).toHaveLength(1);
     expect([duplicates[0]!.verdict, duplicates[0]!.value]).toEqual(["smell", "order"]);
     expect(duplicates[0]!.message.params).toEqual({ name: "ax-code" });

@@ -8,6 +8,8 @@ Modernity covers dependencies deprecated by their authors and releases past thei
 
 The workspace major-version check compares explicit requests for the same external dependency across workspace manifests. A `*` range accepts a specific version, and `catalog:` refers to a shared range. A root override can select one version for all the members that request `*`. To find out how many majors actually resolved, check the lockfile entries for those workspace members.
 
+An npm tag such as `latest` or `next` can move. chous reads the resolved version from a lockfile entry that matches the current declaration. Deprecation findings quote the matching entry. A standalone scan uses the project's own lockfile. Workspace members can also use their workspace root's lockfile.
+
 ## The stance
 
 Long source files and crowded directories prompt review. The table also gives the thresholds at which chous reports a smell for root documents or a single large file. These numbers express chous's taste and fall in the tail of the distribution across 88 real repositories (`test/corpus.json`).

@@ -36,7 +36,7 @@ function indexTerms(pattern: string) {
  * the patterns filed under its own words (and those with none), in their
  * original order — patterns that cannot match a path never change its answer.
  */
-export function gitignoreMatcher(patterns: string[]): { ignores(rel: string): boolean } {
+export function gitignoreMatcher(patterns: string[], ignorecase = true): { ignores(rel: string): boolean } {
   const lines = patterns.filter((p) => p.trim() && !p.startsWith("#"));
   if (!lines.length) return { ignores: () => false };
   const terms = lines.map(indexTerms);
@@ -79,8 +79,8 @@ export function gitignoreMatcher(patterns: string[]): { ignores(rel: string): bo
         // to avoid repeatedly copying a growing array of rules.
         const rules = chosen.length > 256
           ? chosen.map((i) => lines[i]!)
-          : chosen.map((i) => compiled[i] ??= ignore().add([lines[i]!]));
-        matcher = ignore().add(rules);
+          : chosen.map((i) => compiled[i] ??= ignore({ ignorecase }).add([lines[i]!]));
+        matcher = ignore({ ignorecase }).add(rules);
         matchers.set(key, matcher);
       }
       const answer = matcher.ignores(rel);

@@ -49,7 +49,7 @@ Modernity 3
   help: Pick a supported LTS from the Node.js release schedule, update the version above, and
         rerun CI or tests on it
 
-  × request 2.88.2, deprecated by its authors on npm
+  × request 2.88.2, marked deprecated in the lockfile
     “request has been deprecated, see https://github.com/request/request/issues/3142”
    ╰─[package.json]
 

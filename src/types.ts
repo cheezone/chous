@@ -144,7 +144,7 @@ export type LintResult = {
   /** Tastes applied to this root, broadest first. */
   tastes: string[];
   issues: Issue[];
-  /** Packages discovered via @manypkg/get-packages. */
+  /** Package directories discovered in the workspace. */
   workspacePackages?: string[];
   fileCount?: number;
   /** Milliseconds. */

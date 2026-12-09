@@ -1,14 +1,14 @@
 #!/usr/bin/env node
-import { dirname, relative, resolve, sep } from "node:path";
-import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { dirname, isAbsolute, relative, resolve, sep } from "node:path";
+import { readFileSync } from "node:fs";
 import { stdin } from "node:process";
 import { fileURLToPath } from "node:url";
 import { checkWorkspaces } from "./agents/core";
-import { hookList, readHookSettings, upsertHook } from "./agents/settings";
+import { hookList, readHookSettings, upsertHook, writeHookSettings } from "./agents/settings";
 import { handleClaudeHook, installClaudeHooks } from "./agents/claude";
 import { lintWorkspace } from "./rules/lint";
 import { findGitRepos, lintRepos, reposBelow } from "./scan";
-import { renderReport, reportToJSON } from "./rules/report";
+import { renderReport, reportToJSON, visible } from "./rules/report";
 import { createColorizer } from "./color";
 import { getT, isLocale, locales, type MessageKey, type TFunction } from "./i18n";
 import { detectSystemLang } from "./runtime";
@@ -40,6 +40,7 @@ type CliOptions = {
 
 function detectLangArg(argv: string[]): string | undefined {
   for (let i = 0; i < argv.length; i++) {
+    if (argv[i] === "--") break;
     if (argv[i] === "--lang" || argv[i] === "-l") {
       const code = argv[i + 1];
       return code === "auto" ? detectSystemLang() : code;
@@ -66,7 +67,14 @@ function parseArgs(argv: string[], t: TFunction): CliOptions {
     const a = argv[i];
     if (!a) continue;
 
-    if (opts.command === "scan" && !a.startsWith("-")) {
+    if (a === "--") {
+      const rest = argv.slice(i + 1);
+      if (opts.command === "scan" && rest.length) {
+        if (opts.scanDir !== undefined || rest.length !== 1) throw new Error(t("cli.error.scanTarget"));
+        opts.scanDir = rest[0];
+      } else filePaths.push(...rest);
+      break;
+    } else if (opts.command === "scan" && !a.startsWith("-")) {
       if (opts.scanDir !== undefined) throw new Error(t("cli.error.scanTarget"));
       opts.scanDir = a;
     } else if (a === "cursor" || a === "claude") {
@@ -165,8 +173,7 @@ function installCursorHook(cwd: string): { code: number; installed: boolean } {
   if (hooks.afterFileEdit === afterEdit && hooks.stop === stop) return { code: 0, installed: false };
 
   try {
-    mkdirSync(cursorDir, { recursive: true });
-    writeFileSync(hooksJsonPath, JSON.stringify({ ...existing, version: existing.version ?? 1, hooks }, null, 2) + "\n", "utf8");
+    writeHookSettings(hooksJsonPath, { ...existing, version: existing.version ?? 1, hooks });
     return { code: 0, installed: true };
   } catch {
     return { code: 1, installed: false };
@@ -207,15 +214,19 @@ async function handleCursorHook(subcommand: "after-edit" | "stop", opts: CliOpti
     }
   } catch (err) {
     // Never break the editor's workflow.
-    if (opts.verbose) console.error(err instanceof Error ? err.message : String(err));
+    if (opts.verbose) console.error(visible(err instanceof Error ? err.message : String(err)));
   }
 }
 
 /** Directories touched by the given files, so lint-staged runs only scan what changed. */
-function relevantDirsFor(cwd: string, filePaths: string[], topLevelOnly = false): Set<string> {
+function relevantDirsFor(cwd: string, filePaths: string[], topLevelOnly = false): Set<string> | undefined {
   const dirs = new Set<string>(["."]);
   for (const filePath of filePaths) {
-    const parts = relative(cwd, resolve(cwd, filePath)).split(sep).filter(Boolean);
+    const rel = relative(cwd, resolve(cwd, filePath));
+    if (isAbsolute(rel) || rel === ".." || rel.startsWith(".." + sep)) continue;
+    // A root ignore file or attributes file can change which files are checked anywhere in the repo.
+    if (rel === ".gitattributes" || rel === ".gitignore") return undefined;
+    const parts = rel.split(sep).filter(Boolean);
     // The scoped walker recursively reads each selected directory. For Git's
     // path list, one scope per top-level entry covers every selected descendant.
     const depth = topLevelOnly ? Math.min(1, parts.length) : parts.length;
@@ -228,15 +239,16 @@ async function lintSelection(opts: CliOptions, t: TFunction) {
   if (opts.changed || opts.staged) {
     const mode = opts.staged ? "staged" : "changed";
     const ref = typeof opts.changed === "string" ? opts.changed : undefined;
-    return withGitChanges(opts.cwd, mode, ref, t, async (root, paths, contentsRoot) => {
+    return withGitChanges(opts.cwd, mode, ref, t, async (root, paths, contentsRoot, gitIndex) => {
       if (!paths.length) return { root, tastes: [], issues: [], fileCount: 0, duration: 0 };
-      const result = await lintWorkspace({ root: contentsRoot, relevantDirs: relevantDirsFor(contentsRoot, paths, true) });
+      const relevantDirs = relevantDirsFor(contentsRoot, paths, true);
+      const result = await lintWorkspace({ root: contentsRoot, relevantDirs, gitIndex, gitRoot: root });
       return { ...result, root };
     });
   }
   const relevantDirs = opts.filePaths?.length ? relevantDirsFor(opts.cwd, opts.filePaths) : undefined;
   // A folder of repositories: each is checked as git sees it, with its own index and ignore rules.
-  const below = relevantDirs ? undefined : opts.command === "scan" ? findGitRepos(opts.cwd).filter((r) => r !== resolve(opts.cwd)) : reposBelow(opts.cwd);
+  const below = opts.filePaths?.length ? undefined : opts.command === "scan" ? findGitRepos(opts.cwd).filter((r) => r !== resolve(opts.cwd)) : reposBelow(opts.cwd);
   return below?.length ? lintRepos(opts.cwd, below) : lintWorkspace({ root: opts.cwd, relevantDirs });
 }
 
@@ -301,7 +313,7 @@ async function main() {
       const output = await handleClaudeHook({ subcommand: opts.hook, stdin: await readStdin(), cwd: opts.cwd, lang });
       if (output) console.log(output);
     } catch (err) {
-      if (opts.verbose) console.error(err instanceof Error ? err.message : String(err));
+      if (opts.verbose) console.error(visible(err instanceof Error ? err.message : String(err)));
     }
     return;
   }
@@ -323,6 +335,6 @@ async function main() {
 }
 
 main().catch((err) => {
-  console.error(err instanceof Error ? err.message : String(err));
+  console.error(visible(err instanceof Error ? err.message : String(err)));
   process.exitCode = 2;
 });

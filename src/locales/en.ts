@@ -90,7 +90,7 @@ export default {
     },
     deps: {
       obsolete: "{{name}}: {{why}} → {{use}}",
-      deprecated: "{{name}} {{version}}, deprecated by its authors on npm: “{{message}}”",
+      deprecated: "{{name}} {{version}}, marked deprecated in the lockfile: “{{message}}”",
     },
     manifest: {
       multipleLockfiles: "One project has lockfiles for multiple package managers → choose the package manager used to install the project and keep its lockfile",
