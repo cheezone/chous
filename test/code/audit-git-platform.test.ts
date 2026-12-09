@@ -95,7 +95,7 @@ describe("Git repository compatibility", () => {
     expect(personalExcludes(root, env)).toContain("/large.py");
   });
 
-  it("keeps matching literal gitdir includes and skips unrelated prefixes", () => {
+  it("keeps matching gitdir includes and skips unrelated literal prefixes", () => {
     // On macOS the temporary checkout can be reached through /var and /private/var.
     const dir = realpathSync(fixture());
     const root = join(dir, "repo");
@@ -107,8 +107,11 @@ describe("Git repository compatibility", () => {
     writeFileSync(excluded, "/large.py\n");
     git(root, "config", "--file", included, "core.excludesFile", excluded.replaceAll("\\", "/"));
     const env = { ...process.env, GIT_CONFIG_GLOBAL: global };
-    for (const [prefix, matches] of [[join(dir, "unrelated"), false], [root, true]] as const) {
-      writeFileSync(global, `[includeIf "gitdir/i:${prefix.replaceAll("\\", "/")}/"]\n\tpath = included\n`);
+    const unrelated = join(dir, "unrelated").replaceAll("\\", "/") + "/";
+    // Git chooses the spelling of the parent path in a temporary directory.
+    // Match the Git directory suffix to exercise the native fallback on each host.
+    for (const [pattern, matches] of [[unrelated, false], ["**/repo/.git", true]] as const) {
+      writeFileSync(global, `[includeIf "gitdir/i:${pattern}"]\n\tpath = included\n`);
       const check = spawnSync("git", ["check-ignore", "--no-index", "--", "large.py"], { cwd: root, env });
       expect(check.status).toBe(matches ? 0 : 1);
       expect(personalExcludes(root, env).includes("/large.py")).toBe(matches);
