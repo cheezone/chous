@@ -8,6 +8,7 @@ import { validate } from "./validators";
 import type { RuleValidatorContext } from "./validators/types";
 import { readManifest, workspacesField } from "./validators/manifest";
 import { visible } from "./report";
+import { noteScanError } from "../scan-errors";
 
 /** Validate one root (the repo, or one workspace package) against its rules. */
 function checkRoot(root: string, rules: Rule[], snapshot: WorkspaceSnapshot, lockfiles: Map<string, ProjectLock>, today?: string, workspaceRoot?: string): Issue[] {
@@ -17,6 +18,7 @@ function checkRoot(root: string, rules: Rule[], snapshot: WorkspaceSnapshot, loc
       validate(rule, context);
     } catch (error) {
       // One check failing on a strange file must not take the others down; say so, and go on.
+      noteScanError(root, error);
       process.stderr.write(`chous: the ${rule.kind} check stopped on ${visible(root)}: ${visible(error instanceof Error ? error.message : String(error))}\n`);
     }
   }

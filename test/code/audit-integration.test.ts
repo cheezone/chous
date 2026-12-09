@@ -165,6 +165,9 @@ it("returns an incomplete JSON report when an existing Git index cannot be read"
   const result = spawnSync(process.execPath, ["--import", TSX, CLI, "--json", "-l", "en"], { cwd: root, encoding: "utf8" });
   expect(result.status, result.stderr).toBe(2);
   expect(JSON.parse(result.stdout)).toMatchObject({ incomplete: true, scanErrors: [{ detail: "Unreadable or unsupported Git index" }] });
+  const terminal = spawnSync(process.execPath, ["--import", TSX, CLI, "-l", "en"], { cwd: root, encoding: "utf8" });
+  expect(terminal.status).toBe(2);
+  expect(terminal.stdout).toContain("Scan incomplete.");
 }));
 
 it("omits intent-to-add files and keeps genuinely staged empty files", () => inTemp((root) => {

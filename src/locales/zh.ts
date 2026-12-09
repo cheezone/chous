@@ -60,6 +60,7 @@ export default {
     mirrorDifferentPaths_other: "{{count}} 组内容相同但路径不同",
     found: "臭味 {{smells}} 处 · 待审视 {{reviews}} 处",
     noIssues: "chous 的自动检查没有发现问题",
+    incomplete: "扫描未完成，请查看错误信息。",
     reason: "（{{reason}}）",
     advice: "建议：",
     source: "参考：{{url}}",

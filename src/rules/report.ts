@@ -123,6 +123,7 @@ export function renderReport(
     color: Colorizer;
     t: TFunction;
     version?: string;
+    incomplete?: boolean;
     /** Terminal width, for wrapping. */
     width?: number;
   },
@@ -244,7 +245,7 @@ export function renderReport(
 
   lines.push(
     result.issues.length === 0
-      ? c.green(t("report.noIssues"))
+      ? opts.incomplete ? t("report.incomplete") : c.green(t("report.noIssues"))
       : t("report.found", { smells: smells.length ? c.smell(String(smells.length)) : "0", reviews: reviews.length ? c.review(String(reviews.length)) : "0" }),
   );
   lines.push(c.dim(t("report.scope")));

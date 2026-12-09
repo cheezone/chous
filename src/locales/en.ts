@@ -59,6 +59,7 @@ export default {
     mirrorDifferentPaths_other: "{{count}} identical groups at different paths",
     found: "Smells: {{smells}} · to review: {{reviews}}",
     noIssues: "No findings from chous's automated checks",
+    incomplete: "Scan incomplete. See the errors above.",
     reason: "({{reason}})",
     advice: "help: ",
     source: "source: {{url}}",
