@@ -7,10 +7,11 @@
  * SHA-256 repositories, and worktrees whose `.git` is a file. Symlinks are
  * kept apart: chous follows one only where it points inside the repository.
  */
-import { execFileSync, spawnSync } from "node:child_process";
+import { execFile, execFileSync, spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { existsSync, realpathSync, statSync } from "node:fs";
 import { homedir } from "node:os";
+import { promisify } from "node:util";
 import { appendGitIgnoreFile, readBytes, readText, READ_LIMIT } from "../fsutil";
 import { resolve, sep } from "node:path";
 import { gitExecutable } from "./git-executable";
@@ -216,27 +217,33 @@ export function undeclaredSubmodules(root: string, index: Tracked): string[] {
 }
 
 /** Find the first complete conflict block in each indexed text file. */
-export function indexedConflictMarkers(root: string): Map<string, number> {
+const runGit = promisify(execFile);
+
+export async function indexedConflictMarkers(root: string): Promise<Map<string, number>> {
   const found = new Map<string, number>();
   const dir = gitDir(root);
   const git = gitExecutable();
   if (!dir || !git) return found;
-  const result = spawnSync(git, [
-    "--no-replace-objects", "--no-optional-locks", "-c", "core.fsmonitor=false",
-    "--git-dir", dir, "--work-tree", root, "grep", "--cached", "--no-recurse-submodules",
-    "--no-textconv", "--full-name", "--no-heading", "--no-break", "--no-column", "--color=never",
-    "-I", "-n", "-z", "-o", "-E", "-e", "^(<{7}[[:blank:]]|={7}[[:space:]]*$|>{7}[[:blank:]])", "--",
-  ], {
-    cwd: root,
-    env: { ...process.env, GIT_NO_LAZY_FETCH: "1", GIT_ALLOW_PROTOCOL: "", GIT_INDEX_FILE: resolve(dir, "index") },
-    encoding: "utf8", timeout: 10_000, maxBuffer: READ_LIMIT, windowsHide: true,
-  });
-  if (result.error || result.status !== 0) return found;
+  let stdout: string;
+  try {
+    ({ stdout } = await runGit(git, [
+      "--no-replace-objects", "--no-optional-locks", "-c", "core.fsmonitor=false",
+      "--git-dir", dir, "--work-tree", root, "grep", "--cached", "--no-recurse-submodules",
+      "--no-textconv", "--full-name", "--no-heading", "--no-break", "--no-column", "--color=never",
+      "-I", "-n", "-z", "-o", "-E", "-e", "^(<{7}[[:blank:]]|={7}[[:space:]]*$|>{7}[[:blank:]])", "--",
+    ], {
+      cwd: root,
+      env: { ...process.env, GIT_NO_LAZY_FETCH: "1", GIT_ALLOW_PROTOCOL: "", GIT_INDEX_FILE: resolve(dir, "index") },
+      encoding: "utf8", timeout: 10_000, maxBuffer: READ_LIMIT, windowsHide: true,
+    }));
+  } catch {
+    return found;
+  }
 
   let previous: string | undefined;
   const blocks: Array<{ line: number; separated: boolean }> = [];
   // Git emits path NUL line-number NUL match LF, even for paths containing newlines.
-  for (const [, path, line, marker] of result.stdout.matchAll(/([^\0]+)\0(\d+)\0([<=>])[^\n]*\n/g)) {
+  for (const [, path, line, marker] of stdout.matchAll(/([^\0]+)\0(\d+)\0([<=>])[^\n]*\n/g)) {
     if (path !== previous) {
       blocks.length = 0;
       previous = path;

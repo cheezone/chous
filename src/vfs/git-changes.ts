@@ -7,7 +7,7 @@ import { visible } from "../rules/report";
 import { READ_LIMIT, readBytes } from "../fsutil";
 import { gitExecutable } from "./git-executable";
 import { isEmptyGitBlob, type StagedBlob, type Tracked } from "./git-index";
-import { inScanScope, looksLikeMonorepo } from "./snapshot";
+import { ancestorDirs, inScanScope, looksLikeMonorepo, PROJECT_CONTEXT_FILES } from "./snapshot";
 import { INSTALLERS } from "../taste/hygiene";
 
 type IndexFile = { path: string; oid: string };
@@ -215,9 +215,12 @@ export async function withGitChanges<T>(cwd: string, mode: "changed" | "staged",
     // Outside the selected tree, keep attribute and ignore declarations as context.
     const materialized: IndexFile[] = [];
     const otherManifests: IndexFile[] = [];
+    const ancestors = ancestorDirs(scope);
     for (const file of stagedFiles) {
       const name = basename(file.path);
-      if (inScanScope(file.path, scope) || name === ".gitignore" || name === ".gitattributes") materialized.push(file);
+      const parent = file.path.slice(0, file.path.lastIndexOf("/"));
+      if (inScanScope(file.path, scope) || name === ".gitignore" || name === ".gitattributes"
+        || (ancestors.has(parent) && PROJECT_CONTEXT_FILES.includes(name))) materialized.push(file);
       else if (name === "package.json") otherManifests.push(file);
     }
     const blobs = new Map<string, StagedBlob>();

@@ -1,12 +1,11 @@
 import { existsSync, readdirSync, realpathSync } from "node:fs";
-import { mayContainArtifacts } from "../../vfs/snapshot";
+import { conflictsIn, mayContainArtifacts } from "../../vfs/snapshot";
 import { readBytes, readTail, readText } from "../../fsutil";
 import { join, relative, resolve } from "node:path";
 import type { ArtifactsRule, IssueMessage, LeftoverRule, TwinsRule, Verdict } from "../../types";
 import type { MessageKey } from "../../i18n";
 import type { RuleValidatorContext } from "./types";
 import { issueFromRule } from "./types";
-import { indexedConflictMarkers } from "../../vfs/git-index";
 import {
   ARTIFACT_DIRS,
   MARKED_OUTPUT,
@@ -140,7 +139,7 @@ function head(path: string, bytes = 512, keepNul = false): string {
  * crowded root. A name's words are never the evidence: `FIXES_SUMMARY.md`,
  * `index.ts.bak` or `报告-最终版.md` say nothing chous can check.
  */
-export function checkLeftover(rule: LeftoverRule, context: RuleValidatorContext): void {
+export async function checkLeftover(rule: LeftoverRule, context: RuleValidatorContext): Promise<void> {
   const { snapshot, rawIssues } = context;
 
   const report = (rel: string, message: IssueMessage, verdict: Verdict = "smell", details?: Record<string, unknown>) => {
@@ -194,7 +193,8 @@ export function checkLeftover(rule: LeftoverRule, context: RuleValidatorContext)
     }));
   }
 
-  const conflicts = snapshot.checkout ? [...indexedConflictMarkers(context.root)]
+  const pending = conflictsIn(snapshot);
+  const conflicts = pending ? [...await pending]
     .filter(([rel]) => snapshot.tracked?.has(rel) && !snapshot.notOurs.test(rel))
     .map(([path, line]) => ({ path, line })) : [];
   if (conflicts.length) {

@@ -128,28 +128,56 @@ function containerVersion(value: unknown, devcontainer = false): [Product, strin
 }
 
 function workflowRuntimes(text: string): Array<[Product, string]> {
-  let workflow: Record<string, unknown>;
+  const found: Array<[Product, string]> = [];
   try {
-    // Preserve scalar spelling, e.g. the unquoted Python version 3.10.
-    const { parse: parseYaml } = load("yaml") as typeof import("yaml");
-    workflow = record(parseYaml(text, { schema: "failsafe", maxAliasCount: 0 }));
+    const { parseDocument, isAlias, isMap, isScalar, isSeq, visit } = load("yaml") as typeof import("yaml");
+    // Keep scalar spelling and follow aliases only at the fields the rule uses.
+    const document = parseDocument(text, { schema: "failsafe" });
+    if (document.errors.length) return [];
+    const anchors = new Map<string, unknown>();
+    const aliases = new WeakMap<object, unknown>();
+    visit(document, {
+      Alias: (_key, node) => { aliases.set(node, anchors.get(node.source)); },
+      Node: (_key, node) => { if ("anchor" in node && node.anchor) anchors.set(node.anchor, node); },
+    });
+    const resolve = (node: unknown) => isAlias(node) ? aliases.get(node) : node;
+    const lookups = new WeakMap<object, Map<string, unknown>>();
+    const get = (node: unknown, key: string) => {
+      if (!isMap(node)) return undefined;
+      const values = lookups.get(node) ?? new Map<string, unknown>();
+      if (!lookups.has(node)) lookups.set(node, values);
+      if (!values.has(key)) values.set(key, resolve(node.get(key, true)));
+      return values.get(key);
+    };
+    const string = (node: unknown) => isScalar(node) && typeof node.value === "string" ? node.value : undefined;
+    const jobs = get(document.contents, "jobs");
+    if (!isMap(jobs)) return [];
+    const visitedJobs = new Set<unknown>();
+    const visitedSteps = new Set<unknown>();
+    for (const entry of jobs.items) {
+      const job = resolve(entry.value);
+      if (visitedJobs.has(job)) continue;
+      visitedJobs.add(job);
+      const container = get(job, "container");
+      const image = containerVersion(string(container) ?? string(get(container, "image")));
+      if (image) found.push(image);
+      const steps = get(job, "steps");
+      if (!isSeq(steps) || visitedSteps.has(steps)) continue;
+      visitedSteps.add(steps);
+      for (const value of steps.items) {
+        const step = resolve(value);
+        if (visitedSteps.has(step)) continue;
+        visitedSteps.add(step);
+        const uses = string(get(step, "uses"));
+        const action = uses && /^actions\/setup-(node|python)@\S+$/i.exec(uses);
+        if (!action) continue;
+        const product = action[1]!.toLowerCase() as Product;
+        const version = string(get(get(step, "with"), product + "-version"));
+        if (version !== undefined && !/[\r\n]/.test(version.trim())) found.push([product, version]);
+      }
+    }
   } catch {
     return [];
-  }
-  const found: Array<[Product, string]> = [];
-  for (const value of Object.values(record(workflow.jobs))) {
-    const job = record(value);
-    const image = containerVersion(typeof job.container === "string" ? job.container : record(job.container).image);
-    if (image) found.push(image);
-    if (!Array.isArray(job.steps)) continue;
-    for (const value of job.steps) {
-      const { uses, with: inputs } = record(value);
-      const action = typeof uses === "string" ? /^actions\/setup-(node|python)@\S+$/i.exec(uses) : undefined;
-      if (!action) continue;
-      const product = action[1]!.toLowerCase() as Product;
-      const version = record(inputs)[product + "-version"];
-      if (typeof version === "string" && !/[\r\n]/.test(version.trim())) found.push([product, version]);
-    }
   }
   return found;
 }

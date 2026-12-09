@@ -1,6 +1,6 @@
 import { relative, sep } from "node:path";
 import type { Issue, LintResult, Rule } from "../types";
-import { buildWorkspaceSnapshot, inScanScope, projectSnapshots, type BuildSnapshotOptions, type WorkspaceSnapshot } from "../vfs/snapshot";
+import { ancestorDirs, buildWorkspaceSnapshot, enclosingWorkspace, inScanScope, projectSnapshots, PROJECT_RUNTIME_FILES, type BuildSnapshotOptions, type WorkspaceSnapshot } from "../vfs/snapshot";
 import { resolveTaste } from "../taste";
 import { IN_TESTS, LOCKFILES } from "../taste/js";
 import type { ProjectLock } from "../vfs/lockfile";
@@ -11,11 +11,12 @@ import { visible } from "./report";
 import { noteScanError } from "../scan-errors";
 
 /** Validate one root (the repo, or one workspace package) against its rules. */
-function checkRoot(root: string, rules: Rule[], snapshot: WorkspaceSnapshot, lockfiles: Map<string, ProjectLock>, today?: string, workspaceRoot?: string): Issue[] {
+async function checkRoot(root: string, rules: Rule[], snapshot: WorkspaceSnapshot, lockfiles: Map<string, ProjectLock>, today?: string, workspaceRoot?: string): Promise<Issue[]> {
   const context: RuleValidatorContext = { root, snapshot, rawIssues: [], lockfiles, today, workspaceRoot };
   for (const rule of rules) {
     try {
-      validate(rule, context);
+      const pending = validate(rule, context);
+      if (pending) await pending;
     } catch (error) {
       // One check failing on a strange file must not take the others down; say so, and go on.
       noteScanError(root, error);
@@ -54,27 +55,43 @@ export async function lintWorkspace(opts: {
 }): Promise<LintResult> {
   const startTime = performance.now();
   const { root, relevantDirs, today } = opts;
-  const snapshot = await buildWorkspaceSnapshot({ root, relevantDirs, skipDirs: opts.skipDirs, gitIndex: opts.gitIndex, gitRoot: opts.gitRoot });
+  const snapshot = await buildWorkspaceSnapshot({ root, relevantDirs, skipDirs: opts.skipDirs, gitIndex: opts.gitIndex, gitRoot: opts.gitRoot, findConflicts: true });
   // A pnpm-workspace.yaml may only hold settings; packages make it a monorepo.
   const monorepo = snapshot.workspace.packages.length > 0 ||
     (snapshot.byRel.has("pnpm-workspace.yaml") && workspacesField(readManifest(snapshot.manifest.path, snapshot.manifest.raw)?.workspaces) !== undefined);
   const taste = resolveTaste(root, { monorepo });
   const lockfiles = new Map<string, ProjectLock>();
-  const issues = checkRoot(root, taste.rules, snapshot, lockfiles, today);
+  const workspaceRoot = !opts.gitIndex && !monorepo && snapshot.manifest.exists && !LOCKFILES.some((lock) => snapshot.byRel.has(lock))
+    ? await enclosingWorkspace(root) : undefined;
+  const issues = await checkRoot(root, taste.rules, snapshot, lockfiles, today, workspaceRoot);
 
   const seen = new Set(issues.map(issueKey));
   // Projects of their own inside the repository, outside the workspace: a package.json with its own lockfile.
   const packages = snapshot.workspace.packages;
+  const ancestors = ancestorDirs(relevantDirs);
+  const governing = new Set<string>();
+  for (const selected of relevantDirs ?? []) {
+    for (let dir = selected; dir !== ".";) {
+      if (snapshot.byRel.has(`${dir}/package.json`) || PROJECT_RUNTIME_FILES.some((file) => snapshot.byRel.has(`${dir}/${file}`))) {
+        if (ancestors.has(dir)) governing.add(dir);
+        break;
+      }
+      const slash = dir.lastIndexOf("/");
+      dir = slash < 0 ? "." : dir.slice(0, slash);
+    }
+  }
   const nested = [...snapshot.byRel.values()]
     .filter((e) => !e.isDir && e.name === "package.json" && e.relPath.includes("/") && !snapshot.notOurs.test(e.relPath) && !IN_TESTS.test(e.relPath))
     .map((e) => e.relPath.slice(0, e.relPath.lastIndexOf("/")))
     .filter((dir) => LOCKFILES.some((lock) => snapshot.byRel.has(`${dir}/${lock}`)))
     .filter((dir) => !packages.some((p) => dir === p || dir.startsWith(`${p}/`)));
-  const workspaceDirs = new Set(packages.filter((p) => !snapshot.notOurs.test(p + "/") && inScanScope(p + "/", relevantDirs)));
-  for (const [dir, project] of projectSnapshots(snapshot, [...workspaceDirs, ...nested])) {
+  const workspaceDirs = new Set(packages.filter((p) => !snapshot.notOurs.test(p + "/") && (governing.has(p) || inScanScope(p + "/", relevantDirs))));
+  const contexts = [...governing].filter((p) => !snapshot.notOurs.test(p + "/") && !IN_TESTS.test(p + "/"));
+  const projects = new Set([...workspaceDirs, ...nested, ...contexts]);
+  for (const [dir, project] of projectSnapshots(snapshot, projects)) {
     const options = workspaceDirs.has(dir) ? { workspacePackage: true } : { nestedProject: true };
     const projectTaste = resolveTaste(project.root, options);
-    for (const issue of checkRoot(project.root, projectTaste.rules, project, lockfiles, today, options.workspacePackage ? root : undefined)) {
+    for (const issue of await checkRoot(project.root, projectTaste.rules, project, lockfiles, today, options.workspacePackage ? root : undefined)) {
       if (seen.has(issueKey(issue))) continue;
       seen.add(issueKey(issue));
       issues.push(fromProject(dir, issue));

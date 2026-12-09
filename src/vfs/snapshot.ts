@@ -1,20 +1,26 @@
 import { existsSync, lstatSync, readdirSync, realpathSync, statSync } from "node:fs";
-import { basename, isAbsolute, join, relative, resolve, sep } from "node:path";
+import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import ignore from "ignore";
 import picomatch from "picomatch";
 import { gitIgnorePatternsFrom, loadGitIgnorePatterns, readText, toDisplayPath, walkGlob } from "../fsutil";
-import { repositoryIgnoreSettings, tracked as gitTracked, undeclaredSubmodules, type StagedBlob, type Tracked } from "./git-index";
+import { indexedConflictMarkers, repositoryIgnoreSettings, tracked as gitTracked, undeclaredSubmodules, type StagedBlob, type Tracked } from "./git-index";
 import { gitignoreMatcher } from "./gitignore";
 import { declaredNotOurs } from "./gitattributes";
 import { ARTIFACT_DIRS, NOT_OURS } from "../taste/hygiene";
 import type { PackageManagerName } from "../types";
 import { pnpmWorkspacePatterns, stringList } from "./workspace-patterns";
+import { LOCKFILES } from "../taste/js";
 import { noteReadError } from "../scan-errors";
 
 const HARD_DIRS = new Set([".git", ".svn", ".hg", "node_modules", "dist", "build"]);
 
 const artifactNames = new Set(ARTIFACT_DIRS.map(({ dir }) => dir));
 const artifactFree = new WeakMap<WorkspaceSnapshot, Set<string>>();
+const indexConflicts = new WeakMap<WorkspaceSnapshot, Promise<Map<string, number>>>();
+
+export function conflictsIn(snapshot: WorkspaceSnapshot): Promise<Map<string, number>> | undefined {
+  return indexConflicts.get(snapshot);
+}
 
 /** Unknown directories (shallow scans, tracked links) still get checked on disk. */
 export function mayContainArtifacts(snapshot: WorkspaceSnapshot, absolute: string): boolean {
@@ -308,6 +314,23 @@ async function listWorkspacePackages(root: string, skipDirs: string[] = []): Pro
   }
 }
 
+/** A parent lock belongs to this project only when its workspace declares the project. */
+export async function enclosingWorkspace(root: string): Promise<string | undefined> {
+  if (existsSync(join(root, ".git"))) return undefined;
+  const physicalRoot = realpathSync(root);
+  for (let dir = physicalRoot; dirname(dir) !== dir && !existsSync(join(dir, ".git"));) {
+    dir = dirname(dir);
+    if (!looksLikeMonorepo(dir)) continue;
+    const { packages, tool } = await listWorkspacePackages(dir);
+    if (tool === "root") {
+      if (existsSync(join(dir, "pnpm-workspace.yaml"))) return undefined;
+      continue;
+    }
+    const member = relative(dir, physicalRoot).split(sep).join("/");
+    return packages.includes(member) ? dir : undefined;
+  }
+}
+
 /** A path relative to the root, with `/`. A backslash is a separator only on Windows; elsewhere `a\\b` is one name. */
 function normalizeRel(rel: string): string {
   return (sep === "\\" ? rel.replace(/\\/g, "/") : rel).replace(/^\.\//, "").replace(/\/+$/, "") || ".";
@@ -425,6 +448,8 @@ export type BuildSnapshotOptions = {
   relevantDirs?: Set<string>;
   gitIndex?: Tracked;
   gitRoot?: string;
+  /** Start the index-only check while the working tree is being walked. */
+  findConflicts?: boolean;
 };
 
 /** A selected path and its descendants. Root files supply project context. */
@@ -434,6 +459,21 @@ export function inScanScope(path: string, relevantDirs?: ReadonlySet<string>): b
     if (dir !== "." && (path === dir || path.startsWith(dir + "/"))) return true;
   }
   return false;
+}
+
+export const PROJECT_RUNTIME_FILES = [".nvmrc", ".node-version", ".python-version", ".tool-versions", "pyproject.toml", "requirements.txt", "Pipfile"];
+export const PROJECT_CONTEXT_FILES = ["package.json", ...LOCKFILES, ...PROJECT_RUNTIME_FILES];
+
+export function ancestorDirs(scope?: ReadonlySet<string>): Set<string> {
+  const dirs = new Set<string>();
+  for (const path of scope ?? []) {
+    for (let end = path.lastIndexOf("/"); end > 0; end = path.lastIndexOf("/", end - 1)) {
+      const dir = path.slice(0, end);
+      if (dirs.has(dir)) break;
+      dirs.add(dir);
+    }
+  }
+  return dirs;
 }
 
 function physicallyInside(physicalRoot: string, path: string): boolean {
@@ -460,8 +500,13 @@ export async function buildWorkspaceSnapshot(opts: BuildSnapshotOptions): Promis
 
   const walkIgnore = [...HARD_DIRS].map((name) => `**/${name}/**`).concat(skip);
   const selected = [...(relevantDirs ?? [])].map(literalDir).filter((dir) => dir !== ".");
-  const globPattern = ["*", ...selected.flatMap((dir) => [dir, `${dir}/**/*`])];
+  const globPattern = ["*", ...selected.flatMap((dir) => [dir, `${dir}/**/*`]),
+    ...[...ancestorDirs(relevantDirs)].flatMap((dir) => PROJECT_CONTEXT_FILES.map((file) => literalDir(`${dir}/${file}`)))];
   const shallow = Boolean(rootOnly || relevantDirs?.size);
+  // Git reads index blobs independently of the working-tree walk.
+  const index = rootOnly ? undefined : opts.gitIndex ?? gitTracked(root);
+  const checkout = index && !shallow && !opts.gitIndex ? index : undefined;
+  const conflicts = checkout && opts.findConflicts ? indexedConflictMarkers(root) : undefined;
   const globOptions = { cwd: root, dot: true, ignore: walkIgnore, followSymbolicLinks: false } as const;
   const entries = shallow
     ? Promise.all([
@@ -476,7 +521,6 @@ export async function buildWorkspaceSnapshot(opts: BuildSnapshotOptions): Promis
   const safePatterns = shallow ? patterns.filter(supportedIgnore) : patterns;
   const gitignore = gitignoreMatcher(safePatterns, ignoreSettings.ignoreCase);
   // What git tracks is committed, whatever .gitignore says: a force-added file counts.
-  const index = rootOnly ? undefined : opts.gitIndex ?? gitTracked(root);
   const tracked = index?.files;
   const trackedDirs = new Set<string>();
   for (const rel of tracked ?? []) {
@@ -596,13 +640,14 @@ export async function buildWorkspaceSnapshot(opts: BuildSnapshotOptions): Promis
   const snapshot = snapshotFrom(root, byRel, {
     workspace, ig, notOurs: notOursOf(byRel, root, ancestorAttributes), manifest: readPackageManifestSnapshot(root),
     tracked,
-    ...(index && !shallow && !opts.gitIndex ? { checkout: {
-      longPaths: index.longPaths,
-      undeclaredSubmodules: undeclaredSubmodules(root, index),
+    ...(checkout ? { checkout: {
+      longPaths: checkout.longPaths,
+      undeclaredSubmodules: undeclaredSubmodules(root, checkout),
     } } : {}),
     ignoredTracked: [...ignoredTracked].sort(([a], [b]) => a.localeCompare(b)).map(([path, files]) => ({ path, files: files.sort() })),
   });
   if (free) artifactFree.set(snapshot, free);
+  if (conflicts) indexConflicts.set(snapshot, conflicts);
   return snapshot;
 }
 

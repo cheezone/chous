@@ -1,5 +1,6 @@
 import { closeSync, constants, fstatSync, openSync, readdir, readSync } from "node:fs";
 import { createHash } from "node:crypto";
+import { open } from "node:fs/promises";
 import { dirname, join, relative, resolve, sep } from "node:path";
 import type { GlobOptions } from "tinyglobby";
 import { noteReadError } from "./scan-errors";
@@ -79,6 +80,30 @@ export const readTail = (path: string, bytes: number) => readBytes(path, bytes, 
 
 /** A regular file's text (UTF-8), up to `limit` bytes; "" when it cannot be read as one. */
 export const readText = (path: string, limit = READ_LIMIT) => readBytes(path, limit).toString("utf8");
+
+/** Same bounded, non-blocking read as readBytes, for callers scheduling several files. */
+export async function readBytesAsync(path: string, limit = READ_LIMIT): Promise<Buffer> {
+  try {
+    const file = await open(path, constants.O_RDONLY | (constants.O_NONBLOCK ?? 0));
+    try {
+      const stat = await file.stat();
+      if (!stat.isFile()) return Buffer.alloc(0);
+      const bytes = Buffer.alloc(Math.min(stat.size, limit));
+      let read = 0;
+      while (read < bytes.length) {
+        const { bytesRead } = await file.read(bytes, read, bytes.length - read, read);
+        if (!bytesRead) break;
+        read += bytesRead;
+      }
+      return bytes.subarray(0, read);
+    } finally {
+      await file.close();
+    }
+  } catch (error) {
+    noteReadError(path, error);
+    return Buffer.alloc(0);
+  }
+}
 
 export function toDisplayPath(absPath: string, root: string): string {
   const rel = relative(root, absPath) || ".";

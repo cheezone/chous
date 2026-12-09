@@ -4,11 +4,14 @@
  * in at install time (`npm deprecate`: "a deprecation warning to all who
  * attempt to install it"). pnpm and npm keep that sentence; Yarn and Bun do not.
  *
- * Read line by line, without a YAML parser: the lockfile is untrusted input,
- * and only a few known keys matter.
+ * Read the selected keys line by line. Let YAML decode block scalars separately.
  */
 
-export type Locked = { version: string; specifier?: string; deprecated?: string };
+import { createRequire } from "node:module";
+
+const load = createRequire(import.meta.url);
+
+export type Locked = { version: string; specifier?: string; deprecated?: string; catalog?: { target: string; specifier: string } };
 
 export type ProjectLock = (importer: string) => Map<string, Locked> | undefined;
 
@@ -44,12 +47,17 @@ export function parsePnpmLock(text: string): ProjectLock {
   type Resolution = { specifier?: string; version?: string };
   const projects = new Map<string, Map<string, Resolution>>();
   const deprecated = new Map<string, string>();
+  const catalogs = new Map<string, Map<string, string>>();
+  let catalog: Map<string, string> | undefined;
+  let catalogName: string | undefined;
   let section = "";
   let versions: Map<string, Resolution> | undefined;
   let inDeps = false;
   let dep: Resolution | undefined;
   let pkg: string | undefined;
-  for (const raw of text.split("\n")) {
+  const lines = text.split("\n");
+  for (let i = 0; i < lines.length; i++) {
+    const raw = lines[i]!;
     const line = raw.endsWith("\r") ? raw.slice(0, -1) : raw;
     if (!line.trim()) continue;
     if (!line.startsWith(" ")) {
@@ -57,9 +65,24 @@ export function parsePnpmLock(text: string): ProjectLock {
       versions = undefined;
       pkg = undefined;
       dep = undefined;
+      catalog = undefined;
+      catalogName = undefined;
       continue;
     }
-    if (section === "importers:") {
+    if (section === "catalogs:") {
+      const group = /^  (\S.*):$/.exec(line);
+      const entry = /^    (\S.*):$/.exec(line);
+      const spec = /^      specifier:[ \t]+(.+)$/.exec(line);
+      if (group) {
+        catalog = new Map();
+        catalogs.set(unquote(group[1]!), catalog);
+        catalogName = undefined;
+      } else if (entry) {
+        catalogName = unquote(entry[1]!);
+      } else if (catalog && catalogName && spec) {
+        catalog.set(catalogName, unquote(spec[1]!));
+      }
+    } else if (section === "importers:") {
       let m = /^  (\S.*):$/.exec(line);
       if (m) {
         const project = unquote(m[1]!);
@@ -92,7 +115,21 @@ export function parsePnpmLock(text: string): ProjectLock {
         continue;
       }
       const d = /^    deprecated:[ \t]+(.+)$/.exec(line);
-      if (pkg && d) deprecated.set(pkg, unquote(d[1]!));
+      if (!pkg || !d) continue;
+      const indicator = d[1]!.trim();
+      if (!/^[|>](?:[1-9][+-]?|[+-][1-9]?)?(?:[ \t]+#.*)?$/.test(indicator)) {
+        deprecated.set(pkg, unquote(indicator));
+        continue;
+      }
+      const start = i + 1;
+      while (i + 1 < lines.length && (/^ {5}/.test(lines[i + 1]!) || !lines[i + 1]!.trim())) i++;
+      try {
+        const { parse } = load("yaml") as typeof import("yaml");
+        const body = lines.slice(start, i + 1).map((line) => line.slice(4)).join("\n");
+        const suffix = i + 1 < lines.length ? "\nend:\n" : "";
+        const decoded = parse(`deprecated: ${indicator}\n${body}${suffix}`, { maxAliasCount: 0 }) as { deprecated?: unknown };
+        if (typeof decoded.deprecated === "string") deprecated.set(pkg, decoded.deprecated);
+      } catch { /* malformed deprecation text */ }
     }
   }
   return (importer) => {
@@ -104,8 +141,14 @@ export function parsePnpmLock(text: string): ProjectLock {
       if (!resolved || /^(link|file|workspace):/.test(resolved)) continue;
       const plain = packageKey(resolved);
       const key = plain.lastIndexOf("@") > 0 ? plain : `${name}@${plain}`;
-      const version = key.slice(key.lastIndexOf("@") + 1);
-      locked.set(name, { version, specifier, ...(deprecated.has(key) ? { deprecated: deprecated.get(key) } : {}) });
+      const at = key.lastIndexOf("@");
+      const version = key.slice(at + 1);
+      const catalogSpecifier = specifier?.startsWith("catalog:") ? catalogs.get(specifier.slice(8) || "default")?.get(name) : undefined;
+      locked.set(name, {
+        version, specifier,
+        ...(catalogSpecifier ? { catalog: { target: key.slice(0, at), specifier: catalogSpecifier } } : {}),
+        ...(deprecated.has(key) ? { deprecated: deprecated.get(key) } : {}),
+      });
     }
     return locked;
   };
@@ -131,7 +174,7 @@ export function parseNpmLock(text: string): ProjectLock {
     if (!own || typeof own !== "object") return undefined;
 
     const locked = new Map<string, Locked>();
-    for (const section of SECTIONS) {
+    for (const section of ["peerDependencies", ...SECTIONS]) {
       const deps = own[section];
       if (!deps || typeof deps !== "object") continue;
       for (const [name, specifier] of Object.entries(deps)) {

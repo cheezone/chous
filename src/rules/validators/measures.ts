@@ -1,8 +1,8 @@
 import { hash } from "node:crypto";
 import type { VfsEntry } from "../../vfs/snapshot";
-import { statSync } from "node:fs";
+import { stat } from "node:fs/promises";
 import { resolve } from "node:path";
-import { hashFile, readBytes, READ_LIMIT } from "../../fsutil";
+import { hashFile, readBytes, readBytesAsync, READ_LIMIT } from "../../fsutil";
 import type { IssueMessage, MeasuresRule, Value, Verdict } from "../../types";
 import type { RuleValidatorContext } from "./types";
 import { issueFromRule } from "./types";
@@ -14,12 +14,22 @@ import { rememberSource } from "./contracts";
 const kib = (bytes: number) => Math.max(1, Math.round(bytes / 1024));
 
 /** One file on disk, however many paths reach it (a tracked symlink to it is the same file), and its size. */
-function identity(path: string): { id: string; size: number } | undefined {
+async function identity(entry: VfsEntry): Promise<{ id: string; size: number } | undefined> {
+  if (entry.stagedBlob) return { id: entry.relPath, size: entry.stagedBlob.size };
   try {
-    const s = statSync(path, { bigint: true });
+    const s = await stat(entry.absPath, { bigint: true });
     return { id: `${s.dev}:${s.ino}`, size: Number(s.size) };
   } catch {
     return undefined;
+  }
+}
+
+/** Limit outstanding reads and preserve the snapshot's order. */
+async function* batches<T, R>(items: T[], width: number, read: (item: T) => Promise<R>) {
+  for (let offset = 0; offset < items.length; offset += width) {
+    const batch = items.slice(offset, offset + width);
+    const values = await Promise.all(batch.map(read));
+    for (let i = 0; i < batch.length; i++) yield [batch[i]!, values[i]!] as const;
   }
 }
 
@@ -191,7 +201,7 @@ function countDelimiter(text: string, delimiter: "\n" | "\r\n"): number {
  * chous's stance (taste/hygiene.ts, `MEASURES`); what a long file means is for
  * a person or an agent, who must not split files mechanically.
  */
-export function checkMeasures(rule: MeasuresRule, context: RuleValidatorContext): void {
+export async function checkMeasures(rule: MeasuresRule, context: RuleValidatorContext): Promise<void> {
   const { root, snapshot, rawIssues } = context;
 
   const report = (path: string, displayPath: string, message: IssueMessage, verdict: Verdict, value: Value, details?: Record<string, unknown>) => {
@@ -207,9 +217,8 @@ export function checkMeasures(rule: MeasuresRule, context: RuleValidatorContext)
   const ours = new Map<string, number>();
   let rootFiles = 0;
 
-  for (const entry of files) {
+  for await (const [entry, file] of batches(files, 32, identity)) {
     const rel = entry.relPath;
-    const file = entry.stagedBlob ? { id: rel, size: entry.stagedBlob.size } : identity(entry.absPath);
     if (!file || seen.has(file.id)) continue;
     seen.add(file.id);
     const { size } = file;
@@ -249,10 +258,9 @@ export function checkMeasures(rule: MeasuresRule, context: RuleValidatorContext)
 
   const hashes = new Map<string, string | undefined>();
   for (const entry of files) if (entry.stagedBlob) hashes.set(entry.relPath, entry.stagedBlob.oid);
-  for (const entry of sources) {
+  for await (const [entry, text] of batches(sources, 8, (entry) => readBytesAsync(entry.absPath))) {
     const rel = entry.relPath;
     const size = ours.get(rel)!;
-    const text = readBytes(entry.absPath);
     // Reuse a complete read for same-size copy candidates. Prefixes still need a full hash.
     if (!entry.stagedBlob && (bySize.get(size)?.length ?? 0) > 1 && text.length === size && size < READ_LIMIT) {
       hashes.set(rel, hash("sha256", text));

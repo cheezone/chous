@@ -10,6 +10,7 @@ import { issueFromRule } from "./types";
 import { npmSpec } from "../../vfs/npm-spec";
 import { readManifest } from "./manifest";
 import type { PackageManifestSnapshot } from "../../vfs/snapshot";
+import { pnpmCatalogs } from "../../vfs/workspace-patterns";
 
 /** `name` or a scope wildcard such as `@scope/*`. */
 export function depMatches(pattern: string, name: string): boolean {
@@ -93,20 +94,36 @@ export function lockedDependencies(root: string, lockfiles: Map<string, ProjectL
 /** Packages chous already knows with a replacement (src/facts/packages/npm.ts) or by their end-of-life schedule. */
 const KNOWN = new Set(DEPRECATED.flatMap((d) => d.names));
 const SCHEDULED = new Set(FACT_EOL.flatMap((e) => (e.dep ? [e.dep] : [])));
+const catalogsByScan = new WeakMap<Map<string, ProjectLock>, Map<string, ReturnType<typeof pnpmCatalogs>>>();
 
 /** Direct dependencies whose authors set a deprecation on the npm registry, in their own words. */
 export function checkDeprecated(rule: DeprecatedRule, context: RuleValidatorContext): void {
   const manifest = context.snapshot.manifest;
   if (!manifest.exists) return;
   const pkg = readManifest(manifest.path, manifest.raw);
-  const specs = { ...pkg?.devDependencies as object, ...pkg?.dependencies as object, ...pkg?.optionalDependencies as object } as Record<string, unknown>;
+  const specs = {
+    ...pkg?.peerDependencies as object,
+    ...pkg?.devDependencies as object,
+    ...pkg?.dependencies as object,
+    ...pkg?.optionalDependencies as object,
+  } as Record<string, unknown>;
   const locked = lockedDependencies(context.root, context.lockfiles, context.workspaceRoot);
 
-  for (const [name, { version, specifier, deprecated }] of [...(locked ?? [])].sort(([a], [b]) => a.localeCompare(b))) {
+  for (const [name, { version, specifier, deprecated, catalog }] of [...(locked ?? [])].sort(([a], [b]) => a.localeCompare(b))) {
     const spec = specs[name];
     if (!deprecated || typeof spec !== "string" || spec !== specifier) continue;
-    const request = npmSpec(name, spec);
+    let request = npmSpec(name, spec);
+    if (catalog) {
+      const dir = context.workspaceRoot ?? context.root;
+      const byRoot = catalogsByScan.get(context.lockfiles) ?? new Map();
+      if (!catalogsByScan.has(context.lockfiles)) catalogsByScan.set(context.lockfiles, byRoot);
+      const current = byRoot.get(dir) ?? pnpmCatalogs(join(dir, "pnpm-workspace.yaml"));
+      byRoot.set(dir, current);
+      if (current(spec.slice(8) || "default", name) !== catalog.specifier) continue;
+      request = npmSpec(name, catalog.specifier);
+    }
     const target = request?.type === "alias" ? request.subSpec?.name : request?.registry ? name : undefined;
+    if (catalog && (target !== catalog.target || npmSpec(catalog.target, version)?.type !== "version")) continue;
     if (!target || KNOWN.has(target) || SCHEDULED.has(target)) continue;
 
     context.rawIssues.push(issueFromRule(rule, {

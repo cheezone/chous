@@ -122,6 +122,35 @@ it("keeps ancestor attributes when checking a child directory", () => inTemp((ro
   }
 }));
 
+it("checks the enclosing project's configuration without scanning sibling trees", () => inTemp((root) => {
+  git(root, "init", "-q");
+  write(root, "package.json", '{"name":"workspace","private":true}');
+  write(root, "pnpm-workspace.yaml", "packages: ['packages/*']\n");
+  write(root, "packages/member/package.json", '{"name":"member"}');
+  write(root, "packages/member/.nvmrc", "16\n");
+  write(root, "packages/member/src/entry.ts", "export const one = 1;\n");
+  write(root, "packages/member/sibling/.DS_Store", "\0\0\0\u0001Bud1");
+  write(root, "packages/other/package.json", '{"name":"other"}');
+  write(root, "packages/other/.nvmrc", "18\n");
+  git(root, "add", ".");
+  git(root, "commit", "-qm", "Base");
+  write(root, "packages/member/src/entry.ts", "export const one = 2;\n");
+  git(root, "add", ".");
+  for (const mode of ["--changed=HEAD", "--staged"]) {
+    const result = check(join(root, "packages/member/src"), mode);
+    expect(result).toMatchObject({
+      code: 1, findings: [{ key: "issue.lifecycle.ended", path: "packages/member/.nvmrc (Node 16)" }],
+    });
+    expect(result.findings).toHaveLength(1);
+  }
+  write(root, "packages/member/.nvmrc", "24\n");
+  const source = join(root, "packages/member/src");
+  expect(check(source, "--changed=HEAD")).toEqual({ code: 0, findings: [] });
+  expect(check(source, "--staged")).toMatchObject({
+    code: 1, findings: [{ key: "issue.lifecycle.ended", path: "packages/member/.nvmrc (Node 16)" }],
+  });
+}));
+
 it("keeps out-of-scope blobs off disk and bounds the local copy of a large staged blob", async () => {
   const root = mkdtempSync(join(tmpdir(), "chous-stage-size-"));
   try {

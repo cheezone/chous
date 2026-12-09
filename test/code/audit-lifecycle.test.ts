@@ -54,6 +54,25 @@ it("reads workflow input mappings regardless of YAML formatting and ignores scri
   expect(await lifecycle({ [file]: head + "      - run: |\n          cat <<'EOF'\n          image: node:16\n          EOF\n" })).toEqual([]);
 });
 
+it("keeps workflow findings when an unrelated job reuses a YAML anchor", async () => {
+  expect(await lifecycle({ ".github/workflows/ci.yml": `name: Check
+on: push
+jobs:
+  runtime:
+    runs-on: &runner ubuntu-latest
+    steps:
+      - uses: actions/setup-node@v4
+        with:
+          node-version: &node-version '16'
+  greeting:
+    runs-on: *runner
+    steps:
+      - uses: actions/setup-node@v4
+        with:
+          node-version: *node-version
+` })).toEqual(["Node 16"]);
+});
+
 it("reads Docker FROM continuations and skips heredocs", async () => {
   expect(await lifecycle({ Dockerfile: "FROM --platform=linux/amd64 \\\n    node:16\n" })).toEqual(["Node 16"]);
   expect(await lifecycle({ Dockerfile: "FROM\\\n    node:16\n" })).toEqual(["Node 16"]);

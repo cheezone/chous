@@ -8,7 +8,7 @@ import { checkLockfiles, checkManifest, checkWorkspace } from "./manifest";
 import { checkMeasures } from "./measures";
 import { checkNo } from "./no";
 
-export function validate(rule: Rule, context: RuleValidatorContext): void {
+export function validate(rule: Rule, context: RuleValidatorContext): void | Promise<void> {
   switch (rule.kind) {
     case "contracts": return checkContracts(rule, context);
     case "deps": return checkDeps(rule, context);
