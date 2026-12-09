@@ -1,5 +1,5 @@
 import { execFileSync, spawnSync } from "node:child_process";
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
@@ -96,7 +96,8 @@ describe("Git repository compatibility", () => {
   });
 
   it("keeps matching literal gitdir includes and skips unrelated prefixes", () => {
-    const dir = fixture();
+    // On macOS the temporary checkout can be reached through /var and /private/var.
+    const dir = realpathSync(fixture());
     const root = join(dir, "repo");
     mkdirSync(root);
     git(root, "init", "-q");
