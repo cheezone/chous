@@ -10,7 +10,6 @@ import { mirrorSets } from "../../src/rules/validators/measures";
 import { gitignoreMatcher } from "../../src/vfs/gitignore";
 import { personalExcludes, trackedPaths } from "../../src/vfs/git-index";
 import { buildWorkspaceSnapshot, createMemorySnapshot, projectSnapshots, readPackageManifestSnapshot } from "../../src/vfs/snapshot";
-import { checkWorkspaces, formatAgentSummary } from "../../src/agents/core";
 import { createColorizer } from "../../src/color";
 import { hashFile, readBytes, READ_LIMIT } from "../../src/fsutil";
 import { getT } from "../../src/i18n";
@@ -152,7 +151,7 @@ it("preserves the recorded end date across patch versions for every scheduled pr
   }
 });
 
-it("keeps every detailed path across line endings, translations, and human and agent display limits", async () => {
+it("keeps every detailed path across line endings, translations, and human display limits", async () => {
   for (const count of [1, 5, 6, 50, 51]) {
     const { root } = repo();
     const names = Array.from({ length: count }, (_, i) => `field (${String(i).padStart(2, "0")}).ts`);
@@ -172,19 +171,8 @@ it("keeps every detailed path across line endings, translations, and human and a
           const colored = renderReport(result, { t, verbose: false, color });
           expect(colored).toContain(color.bold("--json"));
         }
-        const { summary } = await checkWorkspaces({ workspaceRoots: [root], lang });
-        expect(names.filter((n) => summary.includes(n))).toEqual(names.slice(0, 50));
       }
     }
-  }
-});
-
-it("keeps one summary line per item for every ASCII control and C1 control", () => {
-  for (const code of [...Array.from({ length: 32 }, (_, n) => n), ...Array.from({ length: 33 }, (_, n) => n + 127)]) {
-    const item = "part" + String.fromCharCode(code) + "end";
-    const summary = formatAgentSummary("en", [{ root: ".", displayPath: item, message: "test", verdict: "review", items: [item] }]);
-    const escaped = "part\\x" + code.toString(16).padStart(2, "0") + "end";
-    expect(summary.split(escaped)).toHaveLength(3);
   }
 });
 
@@ -719,22 +707,6 @@ it("retries a Rust scope after an interrupted read without caching a partial dec
     } };
     expect(() => rule.check(f)).toThrow("read interrupted");
     expect(rule.check(f)).toBeUndefined();
-  }
-});
-
-it("keeps nested copy-group filenames in agent data and JSON when the visible summary reaches its item limit", async () => {
-  for (const count of [2, 5, 49, 50, 51]) {
-    const { root } = repo();
-    const files = Array.from({ length: count }, (_, i) => "copy-" + String(i).padStart(2, "0") + ".bin");
-    for (const name of files) writeFileSync(join(root, name), Buffer.alloc(8192, 65));
-    const report = reportToJSON(await lintWorkspace({ root }), getT("en").t);
-    const copies = report.findings.find((item) => item.key === "issue.measure.copies");
-    expect(copies?.details?.groups).toEqual([{ files, bytes: 8192 }]);
-    const { issues } = await checkWorkspaces({ workspaceRoots: [root], lang: "en" });
-    const issue = issues.find((item) => item.items?.some((name) => name.trim() === files[0]));
-    expect(issue?.items?.slice(1).map((item) => item.trim())).toEqual(files);
-    const summary = formatAgentSummary("en", [issue!]);
-    for (const [i, name] of files.entries()) expect(summary.includes(name)).toBe(i < 49);
   }
 });
 

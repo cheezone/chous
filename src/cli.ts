@@ -1,11 +1,7 @@
 #!/usr/bin/env node
 import { dirname, isAbsolute, relative, resolve, sep } from "node:path";
 import { readFileSync } from "node:fs";
-import { stdin } from "node:process";
 import { fileURLToPath } from "node:url";
-import { checkWorkspaces } from "./agents/core";
-import { hookList, readHookSettings, upsertHook, writeHookSettings } from "./agents/settings";
-import { handleClaudeHook, installClaudeHooks } from "./agents/claude";
 import { lintWorkspace } from "./rules/lint";
 import { findGitRepos, lintRepos, reposBelow } from "./scan";
 import { renderReport, reportToJSON, visible } from "./rules/report";
@@ -14,17 +10,16 @@ import { getT, isLocale, locales, type MessageKey, type TFunction } from "./i18n
 import { detectSystemLang } from "./runtime";
 import { APP_NAME, FEEDBACK_LINKS } from "./constants";
 import { withGitChanges } from "./vfs/git-changes";
+import { captureScanErrors } from "./scan-errors";
 
 const packageJson = JSON.parse(
   readFileSync(resolve(dirname(fileURLToPath(import.meta.url)), "../package.json"), "utf8"),
 );
 const VERSION: string = packageJson.version;
 
-type HookSubcommand = "after-edit" | "stop" | "install";
 
 type CliOptions = {
-  command: "lint" | "cursor" | "claude" | "scan" | "manifesto" | "rules";
-  hook?: HookSubcommand;
+  command: "lint" | "scan" | "manifesto" | "rules";
   cwd: string;
   verbose: boolean;
   lang?: string;
@@ -47,10 +42,6 @@ function detectLangArg(argv: string[]): string | undefined {
     }
   }
   return undefined;
-}
-
-function isHookSubcommand(value: string | undefined): value is HookSubcommand {
-  return value === "after-edit" || value === "stop" || value === "install";
 }
 
 function parseArgs(argv: string[], t: TFunction): CliOptions {
@@ -77,9 +68,8 @@ function parseArgs(argv: string[], t: TFunction): CliOptions {
     } else if (opts.command === "scan" && !a.startsWith("-")) {
       if (opts.scanDir !== undefined) throw new Error(t("cli.error.scanTarget"));
       opts.scanDir = a;
-    } else if (a === "cursor" || a === "claude") {
-      opts.command = a;
-      if (isHookSubcommand(argv[i + 1])) opts.hook = argv[++i] as HookSubcommand;
+    } else if ((a === "cursor" || a === "claude") && ["after-edit", "stop", "install"].includes(argv[i + 1] ?? "")) {
+      throw new Error(t("cli.error.removedHook"));
     } else if (a === "scan") {
       opts.command = "scan";
     } else if ((a === "manifesto" || a === "rules") && opts.command === "lint" && !filePaths.length) opts.command = a;
@@ -123,8 +113,6 @@ function printHelp(t: TFunction): void {
     row("chous manifesto", "cli.help.manifestoCmdDesc"),
     row("chous rules", "cli.help.rulesCmdDesc"),
     row("chous --json", "cli.help.jsonHint"),
-    row("chous cursor install", "cli.help.installCursorHookDesc"),
-    row("chous claude install", "cli.help.installClaudeHookDesc"),
     "",
     t("cli.help.options"),
     row("-v, --verbose", "cli.help.verboseHint"),
@@ -138,88 +126,8 @@ function printHelp(t: TFunction): void {
   ].join("\n"));
 }
 
-/**
- * Runner embedded into agent hooks. bunx is faster, but only exists when Bun is installed.
- */
-function getRunnerCommand(): "bunx" | "npx" {
-  try {
-    const bun = (globalThis as { Bun?: { which?: (cmd: string) => string | null } }).Bun;
-    if (typeof bun?.which === "function" && bun.which("bun")) return "bunx";
-  } catch {
-    // Fall back to npx.
-  }
-  return "npx";
-}
-
-type CursorHook = { command?: string };
-
-function installCursorHook(cwd: string): { code: number; installed: boolean } {
-  const cursorDir = resolve(cwd, ".cursor");
-  const hooksJsonPath = resolve(cursorDir, "hooks.json");
-  const runner = getRunnerCommand();
-  const existing = readHookSettings(hooksJsonPath);
-  if (!existing) return { code: 1, installed: false };
-  const hooks = { ...(existing.hooks as Record<string, CursorHook[]> | undefined) };
-  if (!hookList(hooks.afterFileEdit) || !hookList(hooks.stop)) return { code: 1, installed: false };
-  const upsert = (list: CursorHook[], sub: string) => {
-    const suffix = ` ${APP_NAME} cursor ${sub} -l auto`;
-    const previous = (runner === "npx" ? "bunx" : "npx") + suffix;
-    return upsertHook(list, { command: runner + suffix }, previous);
-  };
-  const afterEdit = hooks.afterFileEdit ?? [];
-  const stop = hooks.stop ?? [];
-  hooks.afterFileEdit = upsert(afterEdit, "after-edit");
-  hooks.stop = upsert(stop, "stop");
-  if (hooks.afterFileEdit === afterEdit && hooks.stop === stop) return { code: 0, installed: false };
-
-  try {
-    writeHookSettings(hooksJsonPath, { ...existing, version: existing.version ?? 1, hooks });
-    return { code: 0, installed: true };
-  } catch {
-    return { code: 1, installed: false };
-  }
-}
-
-async function readStdin(): Promise<string> {
-  return new Promise((resolvePromise, reject) => {
-    let data = "";
-    stdin.setEncoding("utf8");
-    stdin.on("data", (chunk) => (data += chunk));
-    stdin.on("end", () => resolvePromise(data));
-    stdin.on("error", reject);
-  });
-}
-
-type CursorHookData = {
-  workspace_roots?: string[];
-  file_path?: string;
-  edits?: unknown[];
-  /** Number of auto-followups already sent in this conversation. */
-  loop_count?: number;
-};
-
-const CURSOR_MAX_FOLLOWUPS = 5;
-
-async function handleCursorHook(subcommand: "after-edit" | "stop", opts: CliOptions, lang: string): Promise<void> {
-  try {
-    const raw = await readStdin();
-    if (!raw.trim()) return;
-    const hook = JSON.parse(raw) as CursorHookData;
-    // afterFileEdit has no output channel in Cursor; only stop can talk back.
-    if (subcommand === "after-edit") return;
-
-    const checked = await checkWorkspaces({ workspaceRoots: hook.workspace_roots ?? [opts.cwd], lang });
-    if (checked.issues.length > 0 && (hook.loop_count ?? 0) < CURSOR_MAX_FOLLOWUPS) {
-      console.log(JSON.stringify({ followup_message: checked.summary }));
-    }
-  } catch (err) {
-    // Never break the editor's workflow.
-    if (opts.verbose) console.error(visible(err instanceof Error ? err.message : String(err)));
-  }
-}
-
 /** Directories touched by the given files, so lint-staged runs only scan what changed. */
-function relevantDirsFor(cwd: string, filePaths: string[], topLevelOnly = false): Set<string> | undefined {
+function relevantDirsFor(cwd: string, filePaths: string[]): Set<string> | undefined {
   const dirs = new Set<string>(["."]);
   for (const filePath of filePaths) {
     const rel = relative(cwd, resolve(cwd, filePath));
@@ -227,10 +135,7 @@ function relevantDirsFor(cwd: string, filePaths: string[], topLevelOnly = false)
     // A root ignore file or attributes file can change which files are checked anywhere in the repo.
     if (rel === ".gitattributes" || rel === ".gitignore") return undefined;
     const parts = rel.split(sep).filter(Boolean);
-    // The scoped walker recursively reads each selected directory. For Git's
-    // path list, one scope per top-level entry covers every selected descendant.
-    const depth = topLevelOnly ? Math.min(1, parts.length) : parts.length;
-    for (let i = 1; i <= depth; i++) dirs.add(parts.slice(0, i).join("/"));
+    for (let i = 1; i <= parts.length; i++) dirs.add(parts.slice(0, i).join("/"));
   }
   return dirs;
 }
@@ -239,9 +144,8 @@ async function lintSelection(opts: CliOptions, t: TFunction) {
   if (opts.changed || opts.staged) {
     const mode = opts.staged ? "staged" : "changed";
     const ref = typeof opts.changed === "string" ? opts.changed : undefined;
-    return withGitChanges(opts.cwd, mode, ref, t, async (root, paths, contentsRoot, gitIndex) => {
+    return withGitChanges(opts.cwd, mode, ref, t, async (root, paths, contentsRoot, relevantDirs, gitIndex) => {
       if (!paths.length) return { root, tastes: [], issues: [], fileCount: 0, duration: 0 };
-      const relevantDirs = relevantDirsFor(contentsRoot, paths, true);
       const result = await lintWorkspace({ root: contentsRoot, relevantDirs, gitIndex, gitRoot: root });
       return { ...result, root };
     });
@@ -253,13 +157,16 @@ async function lintSelection(opts: CliOptions, t: TFunction) {
 }
 
 async function runLint(opts: CliOptions, t: TFunction): Promise<number> {
-  const result = await lintSelection(opts, t);
+  const { result, scanErrors } = await captureScanErrors(() => lintSelection(opts, t));
+  const exitCode = scanErrors.length ? 2 : result.issues.some((i) => i.verdict === "smell") ? 1 : 0;
 
   if (opts.json) {
-    console.log(JSON.stringify(reportToJSON(result, t, VERSION), null, 2));
-    return result.issues.some((i) => i.verdict === "smell") ? 1 : 0;
+    const report = reportToJSON(result, t, VERSION);
+    console.log(JSON.stringify(scanErrors.length ? { ...report, incomplete: true, scanErrors } : report, null, 2));
+    return exitCode;
   }
 
+  for (const error of scanErrors) console.error(visible(t("cli.error.incomplete", error)));
   console.log(
     renderReport(result, {
       verbose: opts.verbose,
@@ -271,8 +178,7 @@ async function runLint(opts: CliOptions, t: TFunction): Promise<number> {
     }) + "\n",
   );
 
-  // Smells fail; things to review never do.
-  return result.issues.some((i) => i.verdict === "smell") ? 1 : 0;
+  return exitCode;
 }
 
 async function main() {
@@ -284,37 +190,6 @@ async function main() {
 
   if (opts.help) {
     printHelp(t);
-    return;
-  }
-
-  if (opts.command === "cursor" && opts.hook) {
-    if (opts.hook === "install") {
-      const result = installCursorHook(opts.cwd);
-      if (result.installed) console.log(t("cli.install.cursorHooksInstalled"));
-      if (result.code === 0) console.log(t("cli.install.credit"));
-      else console.error(t("cli.error.hookSettings", { path: ".cursor/hooks.json" }));
-      process.exitCode = result.code;
-      return;
-    }
-    await handleCursorHook(opts.hook, opts, lang);
-    return;
-  }
-
-  if (opts.command === "claude" && opts.hook) {
-    if (opts.hook === "install") {
-      const result = installClaudeHooks(opts.cwd, getRunnerCommand());
-      if (result.installed) console.log(t("cli.install.claudeHooksInstalled"));
-      if (result.code === 0) console.log(t("cli.install.credit"));
-      else console.error(t("cli.error.hookSettings", { path: ".claude/settings.json" }));
-      process.exitCode = result.code;
-      return;
-    }
-    try {
-      const output = await handleClaudeHook({ subcommand: opts.hook, stdin: await readStdin(), cwd: opts.cwd, lang });
-      if (output) console.log(output);
-    } catch (err) {
-      if (opts.verbose) console.error(visible(err instanceof Error ? err.message : String(err)));
-    }
     return;
   }
 

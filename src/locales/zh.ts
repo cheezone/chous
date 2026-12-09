@@ -14,8 +14,6 @@ export default {
       scanCmdDesc: "在指定目录（默认当前目录）运行同一套检查。多个仓库合并为一份报告。",
       manifestoCmdDesc: "审查仓库从这里开始。读宣言，了解 chous、专用工具和 agent 各查什么。",
       rulesCmdDesc: "提规则前，查本版本的自动检查、阈值和证据。",
-      installCursorHookDesc: "安装 Cursor hooks，自动检查",
-      installClaudeHookDesc: "安装 Claude Code hooks，自动检查",
       options: "选项：",
       langHint: "设置输出语言（默认：自动）",
       jsonHint: "以 JSON 输出结果，给 agent 用",
@@ -27,7 +25,8 @@ export default {
     },
     error: {
       scanTarget: "chous scan [dir] 只接受一个目标目录。",
-      hookSettings: "安装钩子失败，请检查 {{path}} 的 JSON、钩子结构和读写权限。",
+      removedHook: "内置 Agent 钩子已移除。请从 Agent 钩子设置中删掉原来的 chous 命令。",
+      incomplete: "扫描未完成，无法处理 {{path}}：{{detail}}",
       missingLangValue: "缺少 --lang 参数值（仅支持：{{supported}}）",
       unsupportedLang: "不支持的语言：{{code}}（仅支持：{{supported}}）",
       unknownArg: "未知参数：{{arg}}",
@@ -38,11 +37,6 @@ export default {
       gitFilterKey: "无法禁用 Git 内容过滤器，已停止读取改动路径。",
       stagedIndex: "无法检查 Git 暂存区，请确认索引可读且没有未解决的冲突。",
     },
-    install: {
-      cursorHooksInstalled: "已安装 Cursor hooks",
-      claudeHooksInstalled: "已安装 Claude Code hooks",
-      credit: "chous · https://github.com/cheezone/chous",
-    },
   },
   scan: {
     issues: "问题（{{count}}）",
@@ -51,13 +45,6 @@ export default {
     taste: "品味：{{names}}",
     performance: "在 {{duration}}ms 内遍历了 {{fileCount}} 个文件",
     workspacePackages: "工作区包：{{count}}",
-  },
-  agent: {
-    intro: "chous 在这个仓库里发现了品味问题：有臭味的，以及需要看一眼的。",
-    fix: "修掉所有臭味，再运行 `chous --verbose`，确认一条都没有了；在那之前不要说已经修好。对每一条待审视的，打开文件看一看，判断它该不该留，并说明你的判断。`chous manifesto` 讲清楚了这套品味；`chous --json` 有每条结果的完整事实。",
-    reason: "原因：{{reason}}",
-    smells: "臭味（修掉）：",
-    review: "待审视（判断）：",
   },
   report: {
     pathUnits: "{{units}} 个 UTF-16 码元",

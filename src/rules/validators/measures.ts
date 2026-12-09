@@ -209,7 +209,7 @@ export function checkMeasures(rule: MeasuresRule, context: RuleValidatorContext)
 
   for (const entry of files) {
     const rel = entry.relPath;
-    const file = identity(entry.absPath);
+    const file = entry.stagedBlob ? { id: rel, size: entry.stagedBlob.size } : identity(entry.absPath);
     if (!file || seen.has(file.id)) continue;
     seen.add(file.id);
     const { size } = file;
@@ -248,12 +248,13 @@ export function checkMeasures(rule: MeasuresRule, context: RuleValidatorContext)
   }
 
   const hashes = new Map<string, string | undefined>();
+  for (const entry of files) if (entry.stagedBlob) hashes.set(entry.relPath, entry.stagedBlob.oid);
   for (const entry of sources) {
     const rel = entry.relPath;
     const size = ours.get(rel)!;
     const text = readBytes(entry.absPath);
     // Reuse a complete read for same-size copy candidates. Prefixes still need a full hash.
-    if ((bySize.get(size)?.length ?? 0) > 1 && text.length === size && size < READ_LIMIT) {
+    if (!entry.stagedBlob && (bySize.get(size)?.length ?? 0) > 1 && text.length === size && size < READ_LIMIT) {
       hashes.set(rel, hash("sha256", text));
     }
     // PureBasic shares .pb with binary Protobuf data.

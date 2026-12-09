@@ -166,7 +166,7 @@ export function checkLeftover(rule: LeftoverRule, context: RuleValidatorContext)
 
     const installer = INSTALLERS.find((b) => b.ext.test(name));
     const signed = installer && (installer.trailer
-      ? readTail(entry.absPath, 512).toString("latin1").startsWith(installer.trailer)
+      ? (entry.stagedBlob?.tail ?? readTail(entry.absPath, 512)).toString("latin1").startsWith(installer.trailer)
       : installer.magic.some((m) => head(entry.absPath, 8, true).startsWith(m)));
     if (signed) {
       report(rel, { key: "issue.leftover.installer" });

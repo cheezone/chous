@@ -179,42 +179,7 @@ describe("measures", () => {
   });
 });
 
-describe("what an agent is told", () => {
-  it("lists the files behind a finding, not only how many", async () => {
-    const dir = mkdtempSync(join(tmpdir(), "chous-agent-"));
-    for (let i = 0; i < 7; i++) {
-      mkdirSync(join(dir, "src"), { recursive: true });
-      writeFileSync(join(dir, `src/m${i}.ts`), lines(1001 + i));
-    }
-    const { checkWorkspaces } = await import("../../src/agents/core");
-    const { summary } = await checkWorkspaces({ workspaceRoots: [dir], lang: "en" });
-    for (let i = 0; i < 7; i++) expect(summary).toContain(`  - src/m${i}.ts (${1001 + i} lines`);
-    expect(summary).toContain("`chous --json` has every fact in full");
-  });
-
-  it("gives an agent each file a person sees as a directory", async () => {
-    const { spawnSync } = await import("node:child_process");
-    const dir = mkdtempSync(join(tmpdir(), "chous-agent-files-"));
-    const git = (...args: string[]) => spawnSync("git", ["-c", "user.name=t", "-c", "user.email=t@t", ...args], { cwd: dir });
-    git("init", "-q");
-    writeFileSync(join(dir, ".gitignore"), "dist/\n");
-    mkdirSync(join(dir, "dist"));
-    writeFileSync(join(dir, "dist/a.js"), "a\n");
-    writeFileSync(join(dir, "dist/b.js"), "b\n");
-    git("add", "-f", ".gitignore", "dist/a.js", "dist/b.js");
-    const { checkWorkspaces } = await import("../../src/agents/core");
-    const { issues, summary } = await checkWorkspaces({ workspaceRoots: [dir], lang: "en" });
-    expect(issues.find((i) => i.displayPath === "dist/")?.items).toEqual(["dist/a.js", "dist/b.js"]);
-    expect(summary).toContain("  - dist/b.js");
-  });
-
-  it("keeps one name on one line in the agent summary", async () => {
-    const { formatAgentSummary } = await import("../../src/agents/core");
-    const summary = formatAgentSummary("en", [{ root: "/r", displayPath: "a\nb.ts", message: "m", verdict: "smell", items: ["c\u001b[2Jd.ts"] }]);
-    expect(summary).toContain("- a\\x0ab.ts: m");
-    expect(summary).toContain("  - c\\x1b[2Jd.ts");
-  });
-
+describe("human-readable findings", () => {
   it("shows a few copies of a file copied many times, and how many more", async () => {
     const files = Object.fromEntries(Array.from({ length: 8 }, (_, i) => [`assets/c${i}.svg`, "x".repeat(5000)]));
     const root = mkdtempSync(join(tmpdir(), "chous-copies-"));

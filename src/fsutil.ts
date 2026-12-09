@@ -2,6 +2,7 @@ import { closeSync, constants, fstatSync, openSync, readdir, readSync } from "no
 import { createHash } from "node:crypto";
 import { dirname, join, relative, resolve, sep } from "node:path";
 import type { GlobOptions } from "tinyglobby";
+import { noteReadError } from "./scan-errors";
 
 /** tinyglobby converts backslashes in cwd to slashes even on POSIX. Keep that conversion off literal names. */
 export async function walkGlob(pattern: string | string[], opts: GlobOptions & { cwd: string; followSymbolicLinks: false }): Promise<string[]> {
@@ -42,7 +43,8 @@ export function readBytes(path: string, limit = READ_LIMIT, fromEnd = false): Bu
       read += n;
     }
     return buf.subarray(0, read);
-  } catch {
+  } catch (error) {
+    noteReadError(path, error);
     return Buffer.alloc(0);
   } finally {
     if (fd !== undefined) closeSync(fd);
@@ -64,7 +66,8 @@ export function hashFile(path: string): string | undefined {
     const chunk = Buffer.allocUnsafe(Math.max(1, Math.min(stat.size, 1024 * 1024)));
     for (let n = readSync(fd, chunk, 0, chunk.length, null); n > 0; n = readSync(fd, chunk, 0, chunk.length, null)) hash.update(chunk.subarray(0, n));
     return hash.digest("hex");
-  } catch {
+  } catch (error) {
+    noteReadError(path, error);
     return undefined;
   } finally {
     if (fd !== undefined) closeSync(fd);

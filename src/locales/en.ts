@@ -13,8 +13,6 @@ export default {
       scanCmdDesc: "Run the same checks in dir (default .), with one report across repositories found there.",
       manifestoCmdDesc: "Start here for a review. Read what chous, specialist tools and the agent each check.",
       rulesCmdDesc: "Look up this version's checks, thresholds and evidence before proposing a rule.",
-      installCursorHookDesc: "Install Cursor hooks for automatic linting",
-      installClaudeHookDesc: "Install Claude Code hooks for automatic linting",
       options: "Options:",
       langHint: "Set output language (default: auto)",
       jsonHint: "Findings as JSON, for agents",
@@ -26,7 +24,8 @@ export default {
     },
     error: {
       scanTarget: "Use chous scan [dir] with a single directory.",
-      hookSettings: "Could not install hooks. Check the JSON, hook structure and permissions in {{path}}.",
+      removedHook: "Built-in agent hooks were removed. Remove the old chous command from your agent hook settings.",
+      incomplete: "Scan incomplete at {{path}}: {{detail}}",
       missingLangValue: "Missing value for --lang (supported: {{supported}})",
       unsupportedLang: "Unsupported language: {{code}} (supported: {{supported}})",
       unknownArg: "Unknown argument: {{arg}}",
@@ -37,11 +36,6 @@ export default {
       gitFilterKey: "Could not disable a Git content filter while selecting changed paths.",
       stagedIndex: "Could not scan the Git index. Check that it is readable and has no unresolved conflicts.",
     },
-    install: {
-      cursorHooksInstalled: "Cursor hooks installed",
-      claudeHooksInstalled: "Claude Code hooks installed",
-      credit: "chous · https://github.com/cheezone/chous",
-    },
   },
   scan: {
     issues: "issues ({{count}})",
@@ -50,13 +44,6 @@ export default {
     taste: "Taste: {{names}}",
     performance: "Scanned {{fileCount}} files in {{duration}}ms",
     workspacePackages: "workspace packages: {{count}}",
-  },
-  agent: {
-    intro: "chous found taste problems in this repository: things that smell, and things to look at.",
-    fix: "Fix every smell, then run `chous --verbose` and confirm it reports none; do not say they are fixed before that. For each item to review, look at the file, decide whether it should stay, and say what you decided. `chous manifesto` explains the taste; `chous --json` has every fact in full.",
-    reason: "Why: {{reason}}",
-    smells: "Smells (fix them):",
-    review: "To review (decide):",
   },
   report: {
     pathUnits: "{{units}} UTF-16 code units",

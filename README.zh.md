@@ -116,10 +116,10 @@ npx chous scan ../repos   # 从别处指定目录，检查同样的规则，多�
 
 向 chous 反馈漏报、误报或覆盖缺口，可以[提 Issue](https://github.com/cheezone/chous/issues/new)。已有修复可以[提交 PR](https://github.com/cheezone/chous/compare)。
 
-日常开发还可以安装钩子，或直接让 agent 整理仓库。
+如果你装过旧版 chous 的 Agent 钩子，请从 `.claude/settings.json` 或 `.cursor/hooks.json` 中删掉 chous 对应的条目。
 
-- **钩子**：`npx chous claude install`（或 `cursor install`）。agent 每次停下时 chous 自动运行，交给它一份摘要：最多 40 条结果，每条最多 50 个位置。超出时摘要会写明还剩多少，完整清单在 `chous --json` 里。
-- **一句提示词**，任何 agent 都能用：
+日常开发时，可以把这段提示词交给 agent。
+
 
   ```text
   运行 `npx chous manifesto`，读懂它描述的品味。再运行 `npx chous --json`，整理这个仓库：
@@ -161,8 +161,6 @@ npx chous src/a.ts src/b.ts # 按显式文件路径划定检查范围
 npx chous --json          # 以数据形式输出所有结果，给 agent 用
 npx chous manifesto       # 输出品味宣言，给 agent 读完再审视整个仓库
 npx chous rules           # 查看本版本的自动检查、阈值和证据
-npx chous claude install  # 在 Claude Code hooks 里运行 chous
-npx chous cursor install  # 在 Cursor hooks 里运行 chous
 npx chous scan .          # 找出目录下的 git 仓库，逐个检查
 npx chous --changed       # 用与 origin/HEAD、main 或 master 的共同祖先划定范围
 npx chous --changed=HEAD  # 按本地工作树改动限定范围
@@ -170,6 +168,8 @@ npx chous --staged        # 在暂存快照中检查受影响范围
 ```
 
 `--changed=<ref>` 直接比较工作树和指定的本地引用或提交，也包括可见的未跟踪文件。`--staged` 读取暂存快照，部分暂存的文件也以索引里的版本为准。父仓库的这两种改动清单都跳过子模块。Git 选出的路径和显式传入的文件路径一样，用来划定检查范围，因此范围内的旧问题也可能出现。
+
+从子目录运行这两种模式时，变更从该子目录选取，仓库根配置仍作为上下文。扫描未完成时退出码为 2。若能输出部分 JSON 报告，其中会有 `incomplete: true` 和 `scanErrors`。
 
 输出支持英文和中文（`-l en` / `-l zh`，默认跟随系统）。
 

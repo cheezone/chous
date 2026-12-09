@@ -9,11 +9,12 @@
  */
 import { execFileSync, spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { realpathSync, statSync } from "node:fs";
+import { existsSync, realpathSync, statSync } from "node:fs";
 import { homedir } from "node:os";
 import { appendGitIgnoreFile, readBytes, readText, READ_LIMIT } from "../fsutil";
 import { resolve, sep } from "node:path";
 import { gitExecutable } from "./git-executable";
+import { noteScanError } from "../scan-errors";
 
 /** The git directory of `root` when `root` is a repository's top level. */
 function gitDir(root: string): string | undefined {
@@ -47,8 +48,11 @@ function hashSize(dir: string): number {
   return size;
 }
 
+export type StagedBlob = { oid: string; size: number; tail?: Buffer };
+
 export type Tracked = {
   files: Set<string>;
+  blobs?: ReadonlyMap<string, StagedBlob>;
   /** Stage-zero regular files with the empty blob as their content. */
   emptyFiles?: Set<string>;
   links: Set<string>;
@@ -111,8 +115,14 @@ export const trackedPaths = (root: string) => tracked(root)?.files;
 export function tracked(root: string): Tracked | undefined {
   const dir = gitDir(root);
   if (!dir) return undefined;
-  // Large repositories have indexes of tens of megabytes; the cap only stops a link to a device.
-  const buf = readBytes(resolve(dir, "index"), 256 * 1024 * 1024);
+  const path = resolve(dir, "index");
+  const buf = readBytes(path, 256 * 1024 * 1024 + 1);
+  const result = buf.length <= 256 * 1024 * 1024 ? parseIndex(root, dir, buf) : undefined;
+  if (!result && (buf.length || existsSync(path))) noteScanError(path, "Unreadable or unsupported Git index");
+  return result;
+}
+
+function parseIndex(root: string, dir: string, buf: Buffer): Tracked | undefined {
   if (buf.length < 12 || buf.toString("latin1", 0, 4) !== "DIRC") return undefined;
   const version = buf.readUInt32BE(4);
   const count = buf.readUInt32BE(8);

@@ -1,10 +1,11 @@
 import { spawnSync } from "node:child_process";
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, rmSync, statSync, truncateSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { expect, it } from "vitest";
-import { checkWorkspaces } from "../../src/agents/core";
 import { lintWorkspace } from "../../src/rules/lint";
+import { getT } from "../../src/i18n";
+import { withGitChanges } from "../../src/vfs/git-changes";
 
 const CLI = resolve(import.meta.dirname, "../../src/cli.ts");
 const TSX = import.meta.resolve("tsx");
@@ -92,6 +93,66 @@ it("uses the encoded blob bytes in the index for staged scans", () => inTemp((ro
   expect(check(root, "--staged")).toMatchObject({ code: 1, findings: [{ key: "issue.lifecycle.ended" }] });
 }));
 
+it("keeps a child directory scan out of sibling findings", () => inTemp((root) => {
+  git(root, "init", "-q");
+  write(root, ".gitignore", "ignored.txt\n");
+  write(root, "a/sibling/ignored.txt", "old\n");
+  write(root, "a/deep/changes.txt", "old\n");
+  git(root, "add", "-f", ".");
+  git(root, "commit", "-qm", "Base");
+  write(root, "a/deep/changes.txt", "new\n");
+  git(root, "add", ".");
+  for (const mode of ["--changed=HEAD", "--staged"]) {
+    expect(check(join(root, "a/deep"), mode)).toEqual({ code: 0, findings: [] });
+    expect(check(root, mode).code).toBe(1);
+  }
+}));
+
+it("keeps out-of-scope blobs off disk and bounds the local copy of a large staged blob", async () => {
+  const root = mkdtempSync(join(tmpdir(), "chous-stage-size-"));
+  try {
+    git(root, "init", "-q");
+    write(root, "untouched/asset.bin", "omitted from the snapshot\n");
+    git(root, "add", ".");
+    git(root, "commit", "-qm", "Base");
+    write(root, "package.json", '{"name":"example"}');
+    write(root, "large.dat", "header\n");
+    const bytes = 51 * 1024 * 1024;
+    truncateSync(join(root, "large.dat"), bytes);
+    git(root, "add", ".");
+    let scratch: string | undefined;
+    const result = await withGitChanges(root, "staged", undefined, getT("en").t, async (gitRoot, _paths, contentsRoot, relevantDirs, gitIndex) => {
+      scratch = contentsRoot;
+      expect(existsSync(join(contentsRoot, "untouched", "asset.bin"))).toBe(false);
+      expect(statSync(join(contentsRoot, "large.dat")).size).toBeLessThan(bytes);
+      expect(gitIndex?.blobs?.get("large.dat")?.size).toBe(bytes);
+      return lintWorkspace({ root: contentsRoot, gitRoot, relevantDirs, gitIndex });
+    });
+    expect(scratch && existsSync(scratch)).toBe(false);
+    expect(result.issues).toMatchObject([{ displayPath: "large.dat", message: { key: "issue.measure.hugeFile", params: { size: 51 } } }]);
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+}, 20_000);
+
+it("reports old agent hook commands as removed and leaves their settings in place", () => inTemp((root) => {
+  write(root, ".claude/settings.json", '{"hooks":{}}');
+  const result = spawnSync(process.execPath, ["--import", TSX, CLI, "claude", "install", "-l", "en"], { cwd: root, encoding: "utf8" });
+  expect(result.status).toBe(2);
+  expect(result.stderr).toContain("Built-in agent hooks were removed");
+  expect(statSync(join(root, ".claude/settings.json")).size).toBe('{"hooks":{}}'.length);
+}));
+
+it("returns an incomplete JSON report when an existing Git index cannot be read", () => inTemp((root) => {
+  git(root, "init", "-q");
+  write(root, "README.md", "hello\n");
+  git(root, "add", ".");
+  write(root, ".git/index", "unreadable index header");
+  const result = spawnSync(process.execPath, ["--import", TSX, CLI, "--json", "-l", "en"], { cwd: root, encoding: "utf8" });
+  expect(result.status, result.stderr).toBe(2);
+  expect(JSON.parse(result.stdout)).toMatchObject({ incomplete: true, scanErrors: [{ detail: "Unreadable or unsupported Git index" }] });
+}));
+
 it("omits intent-to-add files and keeps genuinely staged empty files", () => inTemp((root) => {
   git(root, "init", "-q");
   write(root, "package.json", '{"name":"example"}');
@@ -130,24 +191,6 @@ it("rejects a missing root through the public workspace scanner", () => {
   const root = mkdtempSync(join(tmpdir(), "chous-integration-"));
   const result = lintWorkspace({ root: join(root, "missing") });
   return expect(result).rejects.toMatchObject({ code: "ENOENT" }).finally(() => rmSync(root, { recursive: true, force: true }));
-});
-
-it("checks only workspaces containing the edited file and identifies workspace paths", async () => {
-  const container = mkdtempSync(join(tmpdir(), "chous-integration-"));
-  try {
-    const first = join(container, "first");
-    const second = join(container, "second");
-    write(first, "src/.DS_Store", "\0\0\0\u0001Bud1");
-    write(second, "src/.DS_Store", "\0\0\0\u0001Bud1");
-    const options = { workspaceRoots: [first, second], lang: "en" };
-    const afterEdit = await checkWorkspaces({ ...options, editedFile: join(second, "src", "new.ts") });
-    expect(afterEdit.issues.map(({ root }) => root)).toEqual([second]);
-    expect(afterEdit.summary).toContain(second);
-    expect(afterEdit.summary).not.toContain(first);
-    expect((await checkWorkspaces({ ...options, editedFile: join(container, "outside.ts") })).issues).toEqual([]);
-  } finally {
-    rmSync(container, { recursive: true, force: true });
-  }
 });
 
 it("accepts filenames after the end of options", () => inTemp((root) => {

@@ -1,17 +1,33 @@
 import { spawn, spawnSync } from "node:child_process";
 import { closeSync, mkdirSync, mkdtempSync, openSync, rmSync, statSync, writeFileSync, writeSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { dirname, join, sep } from "node:path";
+import { basename, dirname, join, sep } from "node:path";
 import type { TFunction } from "../i18n";
 import { visible } from "../rules/report";
-import { readBytes } from "../fsutil";
+import { READ_LIMIT, readBytes } from "../fsutil";
 import { gitExecutable } from "./git-executable";
-import { isEmptyGitBlob, type Tracked } from "./git-index";
+import { isEmptyGitBlob, type StagedBlob, type Tracked } from "./git-index";
+import { inScanScope, looksLikeMonorepo } from "./snapshot";
+import { INSTALLERS } from "../taste/hygiene";
 
 type IndexFile = { path: string; oid: string };
 
+/** Root configuration supplies context; a subdirectory still bounds the selected tree. */
+function gitScanScope(paths: string[], subdir: string): Set<string> | undefined {
+  const scope = new Set(["."]);
+  for (const path of paths) {
+    if (!subdir && (path === ".gitignore" || path === ".gitattributes")) return undefined;
+    const slash = subdir ? path.lastIndexOf("/") : path.indexOf("/");
+    if (slash >= 0) scope.add(path.slice(0, slash));
+  }
+  return scope;
+}
+
+const readLimit = (name: string) => ["pnpm-lock.yaml", "package-lock.json", "npm-shrinkwrap.json"].includes(name)
+  ? 128 * 1024 * 1024 : READ_LIMIT;
+
 /** Checkout conversions do not run when Git serves the stored blob bytes. */
-async function exportBlobs(executable: string, cwd: string, env: NodeJS.ProcessEnv, checkout: string, files: IndexFile[]) {
+async function exportBlobs(executable: string, cwd: string, env: NodeJS.ProcessEnv, checkout: string, files: IndexFile[], blobs: Map<string, StagedBlob>) {
   const git = spawn(executable, ["--no-optional-locks", "--no-replace-objects", "cat-file", "--batch"], {
     cwd, env, windowsHide: true, stdio: ["pipe", "pipe", "ignore"],
   });
@@ -46,6 +62,9 @@ async function exportBlobs(executable: string, cwd: string, env: NodeJS.ProcessE
       const length = Number(size);
       if (actual !== oid || kind !== "blob" || !Number.isSafeInteger(length) || length < 0) throw new Error("Invalid Git blob");
       const file = join(checkout, path);
+      const limit = readLimit(basename(path));
+      const tail = length > limit && INSTALLERS.some((installer) => installer.trailer && installer.ext.test(path))
+        ? Buffer.alloc(Math.min(512, length)) : undefined;
       const parent = dirname(file);
       if (!made.has(parent)) {
         mkdirSync(parent, { recursive: true });
@@ -54,10 +73,17 @@ async function exportBlobs(executable: string, cwd: string, env: NodeJS.ProcessE
       const fd = openSync(file, "wx");
       try {
         let remaining = length;
+        let stored = 0;
         while (remaining > 0) {
           if (!pending.length) pending = await next();
           const bytes = consume(remaining);
-          for (let written = 0; written < bytes.length;) written += writeSync(fd, bytes, written, bytes.length - written);
+          const prefix = Math.min(bytes.length, limit - stored);
+          for (let written = 0; written < prefix;) written += writeSync(fd, bytes, written, prefix - written);
+          stored += prefix;
+          if (tail && remaining - bytes.length < tail.length) {
+            const offset = Math.max(0, remaining - tail.length);
+            bytes.copy(tail, Math.max(0, tail.length - remaining), offset);
+          }
           remaining -= bytes.length;
         }
       } finally {
@@ -65,6 +91,7 @@ async function exportBlobs(executable: string, cwd: string, env: NodeJS.ProcessE
       }
       if (!pending.length) pending = await next();
       if (consume(1)[0] !== 10) throw new Error("Missing Git blob delimiter");
+      blobs.set(path, { oid, size: length, tail });
     }
     if (pending.length || !(await chunks.next()).done || await closed !== 0) throw new Error("Invalid Git blob output");
   } finally {
@@ -76,7 +103,7 @@ async function exportBlobs(executable: string, cwd: string, env: NodeJS.ProcessE
 
 /** Select paths from Git and, for staged scans, read a private copy of the index. */
 export async function withGitChanges<T>(cwd: string, mode: "changed" | "staged", ref: string | undefined, t: TFunction,
-  scan: (root: string, paths: string[], contentsRoot: string, gitIndex?: Tracked) => Promise<T>): Promise<T> {
+  scan: (root: string, paths: string[], contentsRoot: string, scope: Set<string> | undefined, gitIndex?: Tracked) => Promise<T>): Promise<T> {
   const executable = gitExecutable();
   if (!executable) throw new Error(t("cli.error.gitNotFound"));
   const env: NodeJS.ProcessEnv = { ...process.env, GIT_NO_LAZY_FETCH: "1", GIT_ALLOW_PROTOCOL: "" };
@@ -99,6 +126,7 @@ export async function withGitChanges<T>(cwd: string, mode: "changed" | "staged",
   };
 
   const root = requireGit(["rev-parse", "--show-toplevel"]).replace(/\r?\n$/, "");
+  const subdir = requireGit(["rev-parse", "--show-prefix"]).replace(/\r?\n$/, "");
   let base: string | undefined;
   if (mode === "changed") {
     if (ref !== undefined) {
@@ -138,13 +166,14 @@ export async function withGitChanges<T>(cwd: string, mode: "changed" | "staged",
     const changed = diff([base]);
     const untracked = requireGit(["ls-files", "--full-name", "--others", "--exclude-standard", "-z", "--", "."]);
     // Both lists are relative to Git's root, even if cwd uses a Windows short name or junction.
-    return scan(root, safePaths((changed + untracked).split("\0")), root);
+    const paths = safePaths((changed + untracked).split("\0"));
+    return scan(root, paths, root, gitScanScope(paths, subdir));
   }
 
   const indexPath = requireGit(["rev-parse", "--path-format=absolute", "--git-path", "index"]).replace(/\r?\n$/, "");
   const limit = 256 * 1024 * 1024;
   const index = readBytes(indexPath, limit + 1);
-  if (!index.length && !statSync(indexPath, { throwIfNoEntry: false })) return scan(root, [], root);
+  if (!index.length && !statSync(indexPath, { throwIfNoEntry: false })) return scan(root, [], root, undefined);
   if (!index.length || index.length > limit) throw new Error(t("cli.error.stagedIndex"));
   const scratch = mkdtempSync(join(tmpdir(), "chous-staged-"));
   try {
@@ -164,7 +193,8 @@ export async function withGitChanges<T>(cwd: string, mode: "changed" | "staged",
       files.push({ path, oid });
     }
     const paths = safePaths(diff(["--cached", "--ita-invisible-in-index"]).split("\0"));
-    if (!paths.length) return await scan(root, [], root);
+    if (!paths.length) return await scan(root, [], root, undefined);
+    const scope = gitScanScope(paths, subdir);
     const checkout = join(scratch, "files");
     mkdirSync(checkout);
     const intent = new Set<string>();
@@ -182,13 +212,26 @@ export async function withGitChanges<T>(cwd: string, mode: "changed" | "staged",
       if (isEmptyGitBlob(oid)) (gitIndex.emptyFiles ??= new Set()).add(path);
       if (path.length >= 260) gitIndex.longPaths.push(path);
     }
+    // Outside the selected tree, keep attribute and ignore declarations as context.
+    const materialized: IndexFile[] = [];
+    const otherManifests: IndexFile[] = [];
+    for (const file of stagedFiles) {
+      const name = basename(file.path);
+      if (inScanScope(file.path, scope) || name === ".gitignore" || name === ".gitattributes") materialized.push(file);
+      else if (name === "package.json") otherManifests.push(file);
+    }
+    const blobs = new Map<string, StagedBlob>();
+    gitIndex.blobs = blobs;
     try {
-      if (stagedFiles.length) await exportBlobs(executable, root, env, checkout, stagedFiles);
+      if (materialized.length) await exportBlobs(executable, root, env, checkout, materialized, blobs);
+      if (otherManifests.length && looksLikeMonorepo(checkout)) {
+        await exportBlobs(executable, root, env, checkout, otherManifests, blobs);
+      }
     } catch (error) {
       const detail = visible(error instanceof Error ? error.message : String(error));
       throw new Error(t("cli.error.gitChanges", { detail }));
     }
-    return await scan(root, paths, checkout, gitIndex);
+    return await scan(root, paths, checkout, scope, gitIndex);
   } finally {
     rmSync(scratch, { recursive: true, force: true });
   }

@@ -120,10 +120,10 @@ Before proposing a new rule, find a real project that violates it. Give the proj
 
 Report missed findings, false positives and coverage gaps to chous. [Open an issue](https://github.com/cheezone/chous/issues/new) · [Submit a PR](https://github.com/cheezone/chous/compare)
 
-For day-to-day cleanup, you can install hooks or give the agent a cleanup prompt.
+If you installed chous agent hooks in an older version, remove the chous entries from `.claude/settings.json` or `.cursor/hooks.json`.
 
-- **Hooks**: `npx chous claude install` (or `cursor install`). Whenever the agent stops, chous runs and hands it a summary: up to 40 findings, up to 50 places each. Past that, the summary says how many are left, and `chous --json` has every one.
-- **A prompt**, in any agent:
+For day-to-day cleanup, give the agent this prompt.
+
 
   ```text
   Run `npx chous manifesto` and read the taste it describes. Then run `npx chous --json` and clean up the repository:
@@ -165,8 +165,6 @@ npx chous src/a.ts src/b.ts # scope the scan by explicit file paths
 npx chous --json          # every finding as data, for agents
 npx chous manifesto       # print the manifesto, for an agent to read before reviewing the repo
 npx chous rules           # show this version's automated checks, thresholds and evidence
-npx chous claude install  # run chous in Claude Code hooks
-npx chous cursor install  # run chous in Cursor hooks
 npx chous scan .          # find git repos below a directory and lint each
 npx chous --changed       # scope the scan from the merge base with origin/HEAD, main, or master
 npx chous --changed=HEAD  # scope it to local working-tree changes
@@ -174,6 +172,8 @@ npx chous --staged        # use the Git index for the affected areas
 ```
 
 `--changed=<ref>` compares the working tree directly with a local Git ref or commit. It includes visible untracked files. `--staged` reads the index snapshot, including the staged contents of partially staged files. Both modes leave submodules out of the parent's change list. Like explicit file arguments, Git-selected paths identify the areas to scan. Existing findings in those areas can appear in the report.
+
+When run from a subdirectory, these modes select changes there and keep root configuration as context. An incomplete scan exits with code 2. If a partial JSON report is available, it contains `incomplete: true` and `scanErrors`.
 
 Output is in English or Chinese (`-l en` / `-l zh`; default follows the system).
 

@@ -3,12 +3,13 @@ import { basename, isAbsolute, join, relative, resolve, sep } from "node:path";
 import ignore from "ignore";
 import picomatch from "picomatch";
 import { gitIgnorePatternsFrom, loadGitIgnorePatterns, readText, toDisplayPath, walkGlob } from "../fsutil";
-import { repositoryIgnoreSettings, tracked as gitTracked, undeclaredSubmodules, type Tracked } from "./git-index";
+import { repositoryIgnoreSettings, tracked as gitTracked, undeclaredSubmodules, type StagedBlob, type Tracked } from "./git-index";
 import { gitignoreMatcher } from "./gitignore";
 import { declaredNotOurs } from "./gitattributes";
 import { ARTIFACT_DIRS, NOT_OURS } from "../taste/hygiene";
 import type { PackageManagerName } from "../types";
 import { pnpmWorkspacePatterns, stringList } from "./workspace-patterns";
+import { noteReadError } from "../scan-errors";
 
 const HARD_DIRS = new Set([".git", ".svn", ".hg", "node_modules", "dist", "build"]);
 
@@ -38,7 +39,8 @@ function walkTree(root: string, skip: string[], ignoreCase: boolean) {
     let entries;
     try {
       entries = readdirSync(absolute, { withFileTypes: true });
-    } catch {
+    } catch (error) {
+      noteReadError(absolute, error);
       continue;
     }
     if (entries.some((entry) => entry.name === ".gitignore" && entry.isFile())) {
@@ -71,6 +73,7 @@ function walkTree(root: string, skip: string[], ignoreCase: boolean) {
 }
 
 export type VfsEntry = {
+  stagedBlob?: StagedBlob;
   /** Absolute path */
   absPath: string;
   /** Path relative to root, posix separators */
@@ -105,9 +108,12 @@ export type WorkspaceInfo = {
 };
 
 /** NOT_OURS, refined by what the repository declares in its .gitattributes files. */
-function notOursOf(byRel: Map<string, VfsEntry>): { test(rel: string): boolean } {
+function notOursOf(byRel: Map<string, VfsEntry>, root?: string, context?: Iterable<string>): { test(rel: string): boolean } {
   const files = new Map<string, string>();
   for (const [rel, entry] of byRel) if (!entry.isDir && entry.name === ".gitattributes") files.set(rel, readText(entry.absPath, 1024 * 1024));
+  if (root && context) for (const rel of context) {
+    if (basename(rel) === ".gitattributes" && !files.has(rel)) files.set(rel, readText(resolve(root, rel), 1024 * 1024));
+  }
   const declared = declaredNotOurs(files);
   // A directory is not ours when a file directly in it would not be.
   const answers = new Map<string, boolean>();
@@ -523,7 +529,7 @@ export async function buildWorkspaceSnapshot(opts: BuildSnapshotOptions): Promis
   const addFile = (relPath: string) => {
     if (byRel.has(relPath) || ig.ignores(relPath)) return;
     const absPath = resolve(root, relPath);
-    byRel.set(relPath, { absPath, relPath, isDir: false, size: 0, name: basename(absPath) });
+    byRel.set(relPath, { absPath, relPath, isDir: false, size: 0, name: basename(absPath), stagedBlob: index?.blobs?.get(relPath) });
     for (let i = relPath.lastIndexOf("/"); i > 0; i = relPath.lastIndexOf("/", i - 1)) {
       const parent = relPath.slice(0, i);
       if (byRel.has(parent) || ig.ignores(parent)) break;
@@ -579,7 +585,7 @@ export async function buildWorkspaceSnapshot(opts: BuildSnapshotOptions): Promis
   }
 
   const snapshot = snapshotFrom(root, byRel, {
-    workspace, ig, notOurs: notOursOf(byRel), manifest: readPackageManifestSnapshot(root),
+    workspace, ig, notOurs: notOursOf(byRel, root, opts.gitIndex?.blobs?.keys()), manifest: readPackageManifestSnapshot(root),
     tracked,
     ...(index && !shallow && !opts.gitIndex ? { checkout: {
       longPaths: index.longPaths,
