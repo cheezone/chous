@@ -95,6 +95,27 @@ export function checkWorkspace(rule: WorkspaceRule, context: RuleValidatorContex
   }
 
   const internal = new Set(manifests.map((m) => m.pkg.name).filter((n): n is string => Boolean(n)));
+
+  // Two members of the same workspace claiming the same name: one package, two addresses.
+  // The root is not a member of the workspace's package list, so it is not compared.
+  const byName = new Map<string, string[]>();
+  for (const { dir, pkg } of manifests) {
+    if (dir === "." || typeof pkg.name !== "string" || !pkg.name) continue;
+    const files = byName.get(pkg.name) ?? [];
+    files.push(`${dir}/package.json`);
+    byName.set(pkg.name, files);
+  }
+  for (const [name, files] of byName) {
+    if (files.length < 2) continue;
+    context.rawIssues.push(issueFromRule(rule, {
+      path: `${snapshot.manifest.path}#name:${name}`,
+      displayPath: "package.json",
+      label: name,
+      message: { key: "issue.workspace.duplicateNames", params: { name } },
+      details: { files },
+    }));
+  }
+
   // name → major → "dir\0spec" (a set: one package may list a dependency in two fields)
   const majors = new Map<string, Map<string, Set<string>>>();
 

@@ -264,4 +264,29 @@ describe("workspace versions", () => {
       { path: "apps/a/package.json", spec: "4.0.0" },
     ] });
   });
+
+  it("smells two workspace members that declare the same name, but not distinct names", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "chous-duplicate-names-"));
+    const write = (path: string, pkg: object) => {
+      mkdirSync(join(dir, path, ".."), { recursive: true });
+      writeFileSync(join(dir, path), JSON.stringify(pkg), "utf8");
+    };
+    writeFileSync(join(dir, "pnpm-workspace.yaml"), "packages:\n  - packages/*\n", "utf8");
+    write("package.json", { name: "root", private: true });
+    write("packages/ax-code/package.json", { name: "ax-code" });
+    write("packages/integration-vscode/package.json", { name: "ax-code" });
+
+    const duplicates = (await lintWorkspace({ root: dir })).issues.filter((i) => i.message.key === "issue.workspace.duplicateNames");
+    expect(duplicates).toHaveLength(1);
+    expect([duplicates[0]!.verdict, duplicates[0]!.value]).toEqual(["smell", "order"]);
+    expect(duplicates[0]!.message.params).toEqual({ name: "ax-code" });
+    expect(duplicates[0]!.details).toEqual({ files: [
+      "packages/ax-code/package.json",
+      "packages/integration-vscode/package.json",
+    ] });
+
+    // The fix from defai-digital/ax-code@f2fa6aa: a unique name clears the finding.
+    write("packages/integration-vscode/package.json", { name: "ax-code-vscode" });
+    expect((await lintWorkspace({ root: dir })).issues.filter((i) => i.message.key === "issue.workspace.duplicateNames")).toEqual([]);
+  });
 });

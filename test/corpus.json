@@ -202,6 +202,11 @@
     "group": "vibe"
   },
   {
+    "repo": "defai-digital/ax-code",
+    "commit": "668ac5f89f14ac9706218d0ea126642619079912",
+    "group": "vibe"
+  },
+  {
     "repo": "dennislee928/Carbon_Trading_For_Individuals",
     "commit": "bf8303f13a7bf07a8d2f160500f332683582a8f4",
     "group": "vibe"

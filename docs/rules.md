@@ -10,7 +10,7 @@ The workspace major-version check compares explicit requests for the same extern
 
 ## The stance
 
-Long source files and crowded directories prompt review. The table also gives the thresholds at which chous reports a smell for root documents or a single large file. These numbers express chous's taste and fall in the tail of the distribution across 87 real repositories (`test/corpus.json`).
+Long source files and crowded directories prompt review. The table also gives the thresholds at which chous reports a smell for root documents or a single large file. These numbers express chous's taste and fall in the tail of the distribution across 88 real repositories (`test/corpus.json`).
 
 | Check | Stance |
 |---|---|
@@ -37,6 +37,7 @@ The different-path check compares at most 128 candidate files per repository acr
 - Submodule declarations match by path. HyDE tracked `Configs/.config/zsh/ohmyzsh` without a root `.gitmodules`. Rust declares `src/doc/book`, so it passes even before initialization. [HyDE commit](https://github.com/HyDE-Project/HyDE/tree/b074852a5ccb909fb6b35bc7141dc7935270a1ee) · [Rust declaration](https://github.com/rust-lang/rust/blob/c3f937f30ad170aa6dcb77413cde9c3fa71fda80/.gitmodules)
 - The AWS MCP Memory guide returned nested conflict blocks to users. Deno's lockfile tests intentionally include complete blocks as test input. Both surface for review. [AWS MCP guide at the pinned commit](https://github.com/awslabs/mcp/blob/253b675b6e565abf0e1f45f1b7244d1b03baa505/src/amazon-bedrock-agentcore-mcp-server/awslabs/amazon_bedrock_agentcore_mcp_server/tools/memory/guide.py#L45) · [Deno lockfile tests](https://github.com/denoland/deno/blob/d8c551b5a5b46d8ec3892a91d0364cfcbca2c681/libs/lockfile/lib.rs#L1471)
 - Hadoop 3.4.0 has 14 repository-relative paths over the long-path threshold, including a 275-unit path to `package-info.java`. The root `pom.xml` measures 7 UTF-16 code units wherever the repository is checked out. [Hadoop commit](https://github.com/apache/hadoop/tree/bd8b77f398f626bb7791783192ee7a5dfaeec760)
+- Two members of one workspace declaring the same package name are one package at two addresses. At [668ac5f](https://github.com/defai-digital/ax-code/tree/668ac5f89f14ac9706218d0ea126642619079912), defai-digital/ax-code had `packages/ax-code` and `packages/integration-vscode` both named `ax-code`; `vsce package` failed with "must not have multiple workspaces with the same name". [The fix](https://github.com/defai-digital/ax-code/commit/f2fa6aa9501853c8bd3a6bff0ed6010d25bd6bd3) renamed the extension package to `ax-code-vscode`. [Issue #194](https://github.com/defai-digital/ax-code/issues/194)
 - When chous quotes someone, the quote lives with its tool (`src/facts/tools/`) and is checked once, when it is added: a page rewording a sentence is not news. End-of-life dates are written from the makers' data by a program, and compared every week.
 
 ## Checks chous left out
@@ -63,6 +64,7 @@ Untracked files are seen as git sees them: what `.gitignore`, `.git/info/exclude
 | Dependencies deprecated or called legacy by their authors | The name, and the authors' public words: npm's deprecated field (copied into the lockfile by pnpm and npm at install time; chous reads it there, for the dependencies package.json names), the README, a security advisory | Build nothing on what is dead | Modernity | Smell |
 | A manifest field its tool deprecated (Cargo's `authors`) | The field, and the tool's own words | Use what the tool recommends | Modernity | Smell |
 | Names that differ only in case or Unicode form | Both names exist | One thing, one name | Order | Smell |
+| Two members of one workspace declare the same package name | At least two `package.json` in the workspace's member list have the same `name` | One thing, one name | Order | Smell |
 | Names Windows cannot check out | The reserved device names Microsoft lists (with an extension too), the characters it does not allow, a name ending in a space or a period | A repository checks out on every system | Order | Smell |
 | Checkout paths that can require long-path support | A full repository scan reads file, symlink and submodule paths from the Git index, even before checkout. The repository-relative path reaches 260 UTF-16 code units, including separators | Git for Windows can fail to check it out with long paths disabled. Shorter paths can also hit the limit depending on the checkout directory | Order | Review |
 | Submodule without a path declaration | In a full repository scan, the Git index contains a mode `160000` entry and its root `.gitmodules` is absent or has no corresponding `submodule.<name>.path`. An unreadable or unparseable declaration is skipped | Restore the declaration or remove the stale gitlink | Cleanliness | Smell |

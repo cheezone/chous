@@ -99,6 +99,7 @@ export default {
     },
     workspace: {
       drift: "工作区各包声明的 {{name}} 主版本不同（{{majors}}） → 先核对根目录的版本约束和锁文件，再决定如何统一列出的声明",
+      duplicateNames: "工作区里有两个包都叫 {{name}}：一个东西一个名字 → 给每个包起不同的名字",
       listsDiffer: "package.json 写的是 {{json}}，pnpm-workspace.yaml 写的是 {{yaml}}：同一件事说了两遍，而且两遍不一样 → 先确认工作区该包含哪些包，再对齐两个文件里的匹配规则",
     },
     leftover: {

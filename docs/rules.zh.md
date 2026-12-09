@@ -10,7 +10,7 @@
 
 ## 立场值
 
-源文件过长或目录平铺太多文件，会进入「待审视」。根目录文档和单个大文件另有明确的臭味规则，见下表。这些数是 chous 的立场，取在 87 个真实仓库（`test/corpus.json`）分布的尾部。
+源文件过长或目录平铺太多文件，会进入「待审视」。根目录文档和单个大文件另有明确的臭味规则，见下表。这些数是 chous 的立场，取在 88 个真实仓库（`test/corpus.json`）分布的尾部。
 
 | 检测 | 立场值 |
 |---|---|
@@ -37,6 +37,7 @@ JSON 输出（`chous --json`）给出每条结果背后的完整事实：所有�
 - 子模块按路径匹配。HyDE 曾跟踪 `Configs/.config/zsh/ohmyzsh` 却缺少根 `.gitmodules`。Rust 的 `src/doc/book` 有对应声明，即使尚未初始化也符合规则。[HyDE 违例提交](https://github.com/HyDE-Project/HyDE/tree/b074852a5ccb909fb6b35bc7141dc7935270a1ee) · [Rust 的声明](https://github.com/rust-lang/rust/blob/c3f937f30ad170aa6dcb77413cde9c3fa71fda80/.gitmodules)
 - AWS MCP 的 Memory 指南曾把嵌套的冲突块返回给使用者。Deno 的锁文件测试也有完整冲突块，作为测试输入保留。这两种情况都进入待审视。[AWS MCP 固定提交中的指南](https://github.com/awslabs/mcp/blob/253b675b6e565abf0e1f45f1b7244d1b03baa505/src/amazon-bedrock-agentcore-mcp-server/awslabs/amazon_bedrock_agentcore_mcp_server/tools/memory/guide.py#L45) · [Deno 的锁文件测试](https://github.com/denoland/deno/blob/d8c551b5a5b46d8ec3892a91d0364cfcbca2c681/libs/lockfile/lib.rs#L1471)
 - Hadoop 3.4.0 有 14 条仓库相对路径达到长路径阈值，其中一条 `package-info.java` 的路径就有 275 个 UTF-16 码元。同一仓库的根 `pom.xml` 在任何检出位置都只计 7 个码元。[Hadoop 的固定提交](https://github.com/apache/hadoop/tree/bd8b77f398f626bb7791783192ee7a5dfaeec760)
+- 一个工作区的两个成员声明同一个包名，就是同一个东西有两个地址。defai-digital/ax-code 在 [668ac5f](https://github.com/defai-digital/ax-code/tree/668ac5f89f14ac9706218d0ea126642619079912) 让 `packages/ax-code` 和 `packages/integration-vscode` 都叫 `ax-code`，`vsce package` 报「must not have multiple workspaces with the same name」而失败；[修复提交](https://github.com/defai-digital/ax-code/commit/f2fa6aa9501853c8bd3a6bff0ed6010d25bd6bd3) 把扩展包改名为 `ax-code-vscode`。[Issue #194](https://github.com/defai-digital/ax-code/issues/194)
 - 引用别人的话，原话和它的工具放在一起（`src/facts/tools/`），只在收录时核对一次：官方文档改个措辞不是新闻。停止维护的日期由程序从官方数据写入，每周比对一次。
 
 ## 哪些检查没有收录
@@ -63,6 +64,7 @@ JSON 输出（`chous --json`）给出每条结果背后的完整事实：所有�
 | 作者宣布废弃、称为遗留的依赖 | 依赖名，以及作者的公开原话：npm 的 deprecated 字段（安装时由 pnpm、npm 原样记进 lockfile，chous 直接读，只报 package.json 里直接写的依赖）、README、安全公告 | 不在废弃的东西上继续建造 | 现代 | 臭味 |
 | 工具宣布废弃的清单字段（Cargo 的 `authors`） | 字段，以及工具文档的原话 | 换成工具推荐的写法 | 现代 | 臭味 |
 | 只差大小写或 Unicode 写法的名字 | 两个名字同时存在 | 一个东西一个名字 | 秩序 | 臭味 |
+| 同一工作区的两个成员用了同一个包名 | 工作区成员清单里至少有两份 `package.json` 的 `name` 完全相同 | 一个东西一个名字 | 秩序 | 臭味 |
 | Windows 上无法检出的名字 | 微软文档列出的保留设备名（带扩展名也算）、不允许的字符、以空格或句点结尾 | 仓库在每个系统上都能检出 | 秩序 | 臭味 |
 | 可能需要长路径支持的检出 | 完整仓库扫描时，从 Git 索引读取文件、软链接和子模块路径。从仓库根起算达到 260 个 UTF-16 码元（含分隔符），即使未检出也计入 | Git for Windows 关闭长路径支持时可能检出失败。更短的路径也可能受本机检出目录影响 | 秩序 | 待审视 |
 | 缺少路径声明的子模块 | 完整仓库扫描时，Git 索引有模式为 `160000` 的子模块，而同一索引里的根 `.gitmodules` 缺失或没有对应的 `submodule.<name>.path`。声明无法读取或解析时跳过 | 补回子模块声明，或清理残留记录 | 洁净 | 臭味 |

@@ -42,6 +42,10 @@ const EXPECTED: Record<string, Array<[string, string]>> = {
     ["Workspace manifests request different majors of zod (3, 4)", "apps/web/package.json"],
     ["a package-local lockfile or workspace file", "apps/web/pnpm-lock.yaml"],
   ],
+  "workspace-names": [
+    ["Two workspace packages declare the same name ax-code", "packages/ax-code/package.json"],
+    ["Two workspace packages declare the same name ax-code", "packages/integration-vscode/package.json"],
+  ],
 };
 
 /** The report's smells as [what, where]: the headline, then the places framed under it. */

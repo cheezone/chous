@@ -92,6 +92,9 @@ export function detailItems(t: TFunction, issue: Issue): Array<{ text: string; n
   if (Array.isArray(files) && issue.message.key === "issue.leftover.conflictMarkers") {
     return files.map(({ path, line }) => ({ text: path, note: t("report.atLine", { line }) }));
   }
+  if (Array.isArray(files) && issue.message.key === "issue.workspace.duplicateNames") {
+    return (files as string[]).map((text) => ({ text }));
+  }
   if (Array.isArray(files) && files.length && typeof files[0] === "object") {
     return (files as Array<{ path: string; lines: number; bytes: number }>).map((f) => ({ text: f.path, note: t("report.lines", { lines: f.lines, kib: kib(f.bytes) }) }));
   }

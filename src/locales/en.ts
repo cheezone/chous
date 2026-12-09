@@ -98,6 +98,7 @@ export default {
     },
     workspace: {
       drift: "Workspace manifests request different majors of {{name}} ({{majors}}) → check the root version policy and lockfile before aligning the listed declarations",
+      duplicateNames: "Two workspace packages declare the same name {{name}} → give each package a distinct name",
       listsDiffer: "package.json lists {{json}}, pnpm-workspace.yaml lists {{yaml}}: one fact said twice, and the two disagree → decide which packages belong in the workspace, then align the patterns in both files",
     },
     leftover: {
