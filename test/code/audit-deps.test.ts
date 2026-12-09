@@ -1,5 +1,5 @@
 import { expect, it } from "vitest";
-import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { getT } from "../../src/i18n";
@@ -81,6 +81,9 @@ packages:`,
   expect(await deprecations(root)).toEqual([{ ...expectedDeprecation, path: "packages/member/package.json" }]);
   expect(await deprecations(join(root, "packages/excluded"))).toEqual([]);
   expect(await deprecations(join(root, "packages/member"))).toEqual([expectedDeprecation]);
+  const alias = join(root, "member-alias");
+  symlinkSync(join(root, "packages/member"), alias, "junction");
+  expect(await deprecations(alias)).toEqual([expectedDeprecation]);
 });
 
 it("reports a deprecated registry version resolved through a pnpm catalog", async () => {

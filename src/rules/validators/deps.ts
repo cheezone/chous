@@ -1,4 +1,4 @@
-import { lstatSync } from "node:fs";
+import { lstatSync, realpathSync } from "node:fs";
 import { join, relative, resolve, sep } from "node:path";
 import type { DeprecatedRule, DepsRule } from "../../types";
 import { readText } from "../../fsutil";
@@ -73,7 +73,8 @@ const LOCKFILES = ["pnpm-lock.yaml", "npm-shrinkwrap.json", "package-lock.json"]
  * that lists this project.
  */
 export function lockedDependencies(root: string, lockfiles: Map<string, ProjectLock>, workspaceRoot?: string): Map<string, Locked> | undefined {
-  for (const dir of new Set([resolve(root), resolve(workspaceRoot ?? root)])) {
+  const project = resolve(root);
+  for (const dir of new Set([project, resolve(workspaceRoot ?? root)])) {
     for (const name of LOCKFILES) {
       const path = join(dir, name);
       const stamp = lstatSync(path, { throwIfNoEntry: false });
@@ -85,7 +86,10 @@ export function lockedDependencies(root: string, lockfiles: Map<string, ProjectL
         lookup = name === "pnpm-lock.yaml" ? parsePnpmLock(text) : parseNpmLock(text);
         lockfiles.set(key, lookup);
       }
-      return lookup(relative(dir, root).split(sep).join("/") || ".");
+      if (dir === project) return lookup(".");
+      // The member and workspace can name the same filesystem through different aliases.
+      const importer = relative(realpathSync.native(dir), realpathSync.native(project));
+      return lookup(importer.split(sep).join("/") || ".");
     }
   }
   return undefined;
