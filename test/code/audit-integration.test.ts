@@ -108,6 +108,20 @@ it("keeps a child directory scan out of sibling findings", () => inTemp((root) =
   }
 }));
 
+it("keeps ancestor attributes when checking a child directory", () => inTemp((root) => {
+  git(root, "init", "-q");
+  write(root, "a/.gitattributes", "deep/** linguist-generated\n");
+  write(root, "a/deep/firstFile.ts", "export const one = 1;\n");
+  write(root, "a/deep/second-file.ts", "export const two = 2;\n");
+  git(root, "add", ".");
+  git(root, "commit", "-qm", "Base");
+  write(root, "a/deep/firstFile.ts", "export const one = 3;\n");
+  git(root, "add", ".");
+  for (const mode of ["--changed=HEAD", "--staged"]) {
+    expect(check(join(root, "a/deep"), mode)).toEqual({ code: 0, findings: [] });
+  }
+}));
+
 it("keeps out-of-scope blobs off disk and bounds the local copy of a large staged blob", async () => {
   const root = mkdtempSync(join(tmpdir(), "chous-stage-size-"));
   try {

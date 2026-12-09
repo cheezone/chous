@@ -539,7 +539,8 @@ export async function buildWorkspaceSnapshot(opts: BuildSnapshotOptions): Promis
 
   for (const raw of dirMatches) {
     const abs = resolve(root, raw);
-    ensureDir(abs, normalizeRel(toDisplayPath(abs, root)));
+    const rel = normalizeRel(toDisplayPath(abs, root));
+    if (inScanScope(rel + "/", relevantDirs)) ensureDir(abs, rel);
   }
   for (const rel of fileMatches) addFile(rel);
   // Tracked files the walk skipped: under node_modules/, dist/ or build/ (never walked, for speed).
@@ -584,8 +585,16 @@ export async function buildWorkspaceSnapshot(opts: BuildSnapshotOptions): Promis
     } catch { /* package disappeared during the scan */ }
   }
 
+  // A deep scan needs ancestor attributes even when those files are outside its report scope.
+  const ancestorAttributes = new Set<string>();
+  for (const dir of relevantDirs ?? []) {
+    for (let end = dir.lastIndexOf("/"); end > 0; end = dir.lastIndexOf("/", end - 1)) {
+      const rel = dir.slice(0, end) + "/.gitattributes";
+      if (!ancestorAttributes.has(rel) && contains(resolve(root, rel))) ancestorAttributes.add(rel);
+    }
+  }
   const snapshot = snapshotFrom(root, byRel, {
-    workspace, ig, notOurs: notOursOf(byRel, root, opts.gitIndex?.blobs?.keys()), manifest: readPackageManifestSnapshot(root),
+    workspace, ig, notOurs: notOursOf(byRel, root, ancestorAttributes), manifest: readPackageManifestSnapshot(root),
     tracked,
     ...(index && !shallow && !opts.gitIndex ? { checkout: {
       longPaths: index.longPaths,
