@@ -84,6 +84,21 @@ describe("lockfiles", () => {
     expect(parsePnpmLock(v6)(".")!.get("left-pad")).toEqual({ version: "1.3.0", specifier: "^1.3.0", deprecated: "use String.prototype.padStart()" });
   });
 
+  it("does not treat a version-looking URL suffix as a pnpm registry version", () => {
+    const lock = `lockfileVersion: '9.0'
+importers:
+  .:
+    dependencies:
+      asset:
+        specifier: https://example.invalid/releases/asset@1.2.3
+        version: https://example.invalid/releases/asset@1.2.3
+packages:
+  asset@https://example.invalid/releases/asset@1.2.3:
+    resolution: {tarball: 'https://example.invalid/releases/asset@1.2.3'}
+`;
+    expect(parsePnpmLock(lock)(".")?.get("asset")).toBeUndefined();
+  });
+
   it("reads npm's lockfile, installed beside the project or hoisted", () => {
     const lock = JSON.stringify({
       lockfileVersion: 3,

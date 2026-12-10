@@ -506,7 +506,7 @@ export async function buildWorkspaceSnapshot(opts: BuildSnapshotOptions): Promis
   // Git reads index blobs independently of the working-tree walk.
   const index = rootOnly ? undefined : opts.gitIndex ?? gitTracked(root);
   const checkout = index && !shallow && !opts.gitIndex ? index : undefined;
-  const conflicts = checkout && opts.findConflicts ? indexedConflictMarkers(root) : undefined;
+  const conflicts = opts.gitIndex?.conflicts ?? (checkout && opts.findConflicts ? indexedConflictMarkers(root) : undefined);
   const globOptions = { cwd: root, dot: true, ignore: walkIgnore, followSymbolicLinks: false } as const;
   const entries = shallow
     ? Promise.all([

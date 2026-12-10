@@ -85,3 +85,21 @@ it("uses actual Django dependency declarations", async () => {
   expect(await lifecycle({ "requirements.txt": "# Django pin\nDjango==3.2.25\n" })).toEqual(["Django 3.2"]);
   expect(await lifecycle({ "pyproject.toml": '# django==3.2.25\n[project]\ndependencies=["Django==5.2.0"]\n' })).toEqual([]);
 });
+
+it("reads a Django pin with extras and pip hash options", async () => {
+  const hash = "a".repeat(64);
+  expect(await lifecycle({ "requirements.txt": `Django[argon2]==3.2.25 \\\n    --hash=sha256:${hash}\n` })).toEqual(["Django 3.2"]);
+});
+
+it("reads the Node version file declared by a workflow", async () => {
+  expect(await lifecycle({
+    ".ci/version.txt": "16\n",
+    ".github/workflows/ci.yml": `jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/setup-node@v4
+        with: {node-version-file: .ci/version.txt}
+`,
+  })).toEqual(["Node 16"]);
+});

@@ -8,8 +8,11 @@
  */
 
 import { createRequire } from "node:module";
+import { npmSpec } from "./npm-spec";
 
 const load = createRequire(import.meta.url);
+let dependencyPath: typeof import("@pnpm/dependency-path") | undefined;
+const pnpmPaths = () => dependencyPath ??= load("@pnpm/dependency-path") as typeof import("@pnpm/dependency-path");
 
 export type Locked = { version: string; specifier?: string; deprecated?: string; catalog?: { target: string; specifier: string } };
 
@@ -33,9 +36,39 @@ function unquote(value: string): string {
 
 /** `/vue-i18n@9.14.5(vue@3.5.12)` (lockfile 6) or `vue-i18n@9.14.5` (9) → `vue-i18n@9.14.5`. */
 function packageKey(key: string): string {
-  const k = key.startsWith("/") ? key.slice(1) : key;
-  const peers = k.indexOf("(");
-  return peers > 0 ? k.slice(0, peers) : k;
+  return pnpmPaths().removeSuffix(key.startsWith("/") ? key.slice(1) : key);
+}
+
+function pnpmRegistryResolution(name: string, reference: string) {
+  if (/^(?:file|workspace):/.test(reference)) return undefined;
+  const paths = pnpmPaths();
+  const relative = paths.refToRelative(reference.startsWith("/") ? reference.slice(1) : reference, name);
+  if (!relative) return undefined;
+  const key = paths.removeSuffix(relative);
+  const { name: target, version } = paths.parse(key);
+  if (target && version) return { key, target, version };
+}
+
+function legacyPnpmLock(text: string): ProjectLock {
+  try {
+    const { parse } = load("yaml") as typeof import("yaml");
+    type Entry = { specifier?: string; version?: string };
+    const file = parse(text, { schema: "failsafe", maxAliasCount: 0 }) as Record<string, Record<string, Entry | { deprecated?: string }>>;
+    const locked = new Map<string, Locked>();
+    for (const section of SECTIONS) for (const [name, raw] of Object.entries(file?.[section] ?? {})) {
+      const { version: resolved, specifier } = raw as Entry;
+      if (typeof resolved !== "string") continue;
+      const registry = pnpmRegistryResolution(name, resolved);
+      if (!registry) continue;
+      const { key, version } = registry;
+      const entry = (file.packages?.["/" + key] ?? file.packages?.[key]) as { deprecated?: unknown } | undefined;
+      locked.set(name, { version, specifier,
+        ...(typeof entry?.deprecated === "string" ? { deprecated: entry.deprecated } : {}) });
+    }
+    return (importer) => importer === "." ? locked : undefined;
+  } catch {
+    return () => undefined;
+  }
 }
 
 /**
@@ -44,6 +77,7 @@ function packageKey(key: string): string {
  * relative to the lockfile, `.` for its own: the lockfile must list it.
  */
 export function parsePnpmLock(text: string): ProjectLock {
+  if (/^lockfileVersion:[ \t]+['"]?6(?:\.0)?['"]?[ \t]*\r?$/m.test(text) && !/^importers:/m.test(text)) return legacyPnpmLock(text);
   type Resolution = { specifier?: string; version?: string };
   const projects = new Map<string, Map<string, Resolution>>();
   const deprecated = new Map<string, string>();
@@ -138,15 +172,14 @@ export function parsePnpmLock(text: string): ProjectLock {
     const locked = new Map<string, Locked>();
     for (const [name, { version: resolved, specifier }] of versions) {
       // `link:` and `file:` are the project's own; an npm alias resolves to `other@1.0.0`.
-      if (!resolved || /^(link|file|workspace):/.test(resolved)) continue;
-      const plain = packageKey(resolved);
-      const key = plain.lastIndexOf("@") > 0 ? plain : `${name}@${plain}`;
-      const at = key.lastIndexOf("@");
-      const version = key.slice(at + 1);
+      if (!resolved) continue;
+      const registry = pnpmRegistryResolution(name, resolved);
+      if (!registry) continue;
+      const { key, target, version } = registry;
       const catalogSpecifier = specifier?.startsWith("catalog:") ? catalogs.get(specifier.slice(8) || "default")?.get(name) : undefined;
       locked.set(name, {
         version, specifier,
-        ...(catalogSpecifier ? { catalog: { target: key.slice(0, at), specifier: catalogSpecifier } } : {}),
+        ...(catalogSpecifier ? { catalog: { target, specifier: catalogSpecifier } } : {}),
         ...(deprecated.has(key) ? { deprecated: deprecated.get(key) } : {}),
       });
     }
@@ -181,6 +214,14 @@ export function parseNpmLock(text: string): ProjectLock {
         // Installed beside the project, or hoisted to the root.
         const entry = entries[`${base ? `${base}/` : ""}node_modules/${name}`] ?? entries[`node_modules/${name}`];
         if (!entry || typeof entry.version !== "string") continue;
+        if (section === "peerDependencies") {
+          const request = typeof specifier === "string" ? npmSpec(name, specifier) : undefined;
+          const target = request?.type === "alias" ? request.subSpec : request;
+          if (!target || (target.type !== "range" && target.type !== "version")
+            || typeof target.fetchSpec !== "string"
+            || (request?.type === "alias" && entry.name !== target.name)
+            || !(load("semver") as typeof import("semver")).satisfies(entry.version, target.fetchSpec)) continue;
+        }
         locked.set(name, {
           version: entry.version,
           ...(typeof specifier === "string" ? { specifier } : {}),

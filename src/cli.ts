@@ -144,9 +144,9 @@ async function lintSelection(opts: CliOptions, t: TFunction) {
   if (opts.changed || opts.staged) {
     const mode = opts.staged ? "staged" : "changed";
     const ref = typeof opts.changed === "string" ? opts.changed : undefined;
-    return withGitChanges(opts.cwd, mode, ref, t, async (root, paths, contentsRoot, relevantDirs, gitIndex) => {
+    return withGitChanges(opts.cwd, mode, ref, t, async (root, paths, contentsRoot, relevantDirs, gitIndex, workspaceBoundary) => {
       if (!paths.length) return { root, tastes: [], issues: [], fileCount: 0, duration: 0 };
-      const result = await lintWorkspace({ root: contentsRoot, relevantDirs, gitIndex, gitRoot: root });
+      const result = await lintWorkspace({ root: contentsRoot, relevantDirs, gitIndex, gitRoot: root, workspaceBoundary });
       return { ...result, root };
     });
   }

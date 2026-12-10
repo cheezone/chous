@@ -1,9 +1,8 @@
-import { lockedDependencies } from "./deps";
+import { dependencySpec, lockedDependencies, matchesLockedSpec } from "./deps";
 import { readManifest } from "./manifest";
 import { readText } from "../../fsutil";
 import { resolve } from "node:path";
 import { createRequire } from "node:module";
-import { npmSpec } from "../../vfs/npm-spec";
 import { parseJsonc } from "../../facts/kit";
 import type { LifecycleRule } from "../../types";
 import type { RuleValidatorContext } from "./types";
@@ -127,7 +126,7 @@ function containerVersion(value: unknown, devcontainer = false): [Product, strin
   return [image === "python" ? "python" : "node", devcontainer && registry!.includes("devcontainers/") ? tag!.replace(/^\d+-(?=\d)/, "") : tag!];
 }
 
-function workflowRuntimes(text: string): Array<[Product, string]> {
+function workflowRuntimes(text: string, readVersionFile: (path: string) => string | undefined): Array<[Product, string]> {
   const found: Array<[Product, string]> = [];
   try {
     const { parseDocument, isAlias, isMap, isScalar, isSeq, visit } = load("yaml") as typeof import("yaml");
@@ -172,7 +171,9 @@ function workflowRuntimes(text: string): Array<[Product, string]> {
         const action = uses && /^actions\/setup-(node|python)@\S+$/i.exec(uses);
         if (!action) continue;
         const product = action[1]!.toLowerCase() as Product;
-        const version = string(get(get(step, "with"), product + "-version"));
+        const inputs = get(step, "with");
+        const path = string(get(inputs, product + "-version-file"));
+        const version = string(get(inputs, product + "-version")) ?? (path ? readVersionFile(path) : undefined);
         if (version !== undefined && !/[\r\n]/.test(version.trim())) found.push([product, version]);
       }
     }
@@ -210,13 +211,14 @@ function findVersions(context: RuleValidatorContext, workflows: boolean, pkg: Re
   const { root, snapshot } = context;
   const found: Found[] = [];
   const at = (name: string) => resolve(root, name);
+  const runtimeFile = (name: string) => (!context.runtimeFiles || context.runtimeFiles.has(name)) && snapshot.exists(name);
   const add = (product: Product, raw: string | undefined, file: string) => {
     const version = raw ? (pinnedVersion(raw) ?? byCodename(product, raw)) : undefined;
     if (version) found.push({ product, version, file });
   };
 
   for (const name of [".nvmrc", ".node-version"]) {
-    if (!snapshot.exists(name)) continue;
+    if (!runtimeFile(name)) continue;
     const text = read(at(name));
     if (name === ".nvmrc") {
       const versions = text.split(/\r?\n/).map((line) => line.split("#", 1)[0]!.trim()).filter(Boolean);
@@ -225,8 +227,8 @@ function findVersions(context: RuleValidatorContext, workflows: boolean, pkg: Re
       add("node", text.split(/\r?\n/)[0], name);
     }
   }
-  if (snapshot.exists(".python-version")) add("python", read(at(".python-version")).split(/\r?\n/)[0], ".python-version");
-  if (snapshot.exists(".tool-versions")) {
+  if (runtimeFile(".python-version")) add("python", read(at(".python-version")).split(/\r?\n/)[0], ".python-version");
+  if (runtimeFile(".tool-versions")) {
     for (const line of read(at(".tool-versions")).split(/\r?\n/)) {
       const [tool, version] = line.trim().split(/\s+/);
       if (tool === "nodejs" || tool === "node") add("node", version, ".tool-versions");
@@ -240,9 +242,17 @@ function findVersions(context: RuleValidatorContext, workflows: boolean, pkg: Re
   }
   for (const [rel, entry] of snapshot.byRel) {
     if (entry.isDir) continue;
-    const runtimes = workflows && WORKFLOW.test(rel) ? workflowRuntimes : DEVCONTAINER.test(rel) ? devcontainerRuntimes : undefined;
-    if (!runtimes || snapshot.notOurs.test(rel)) continue;
-    for (const [product, version] of runtimes(read(entry.absPath))) add(product, version, rel);
+    const workflow = workflows && WORKFLOW.test(rel);
+    if ((!workflow && !DEVCONTAINER.test(rel)) || snapshot.notOurs.test(rel)) continue;
+    if (workflow) {
+      const runtime = workflowRuntimes(read(entry.absPath), (path) => {
+        const file = snapshot.byRel.get(path.replace(/^\.\//, ""));
+        if (file && !file.isDir && !snapshot.notOurs.test(file.relPath)) return read(file.absPath).trim();
+      });
+      for (const [product, version] of runtime) add(product, version, rel);
+    } else {
+      for (const [product, version] of devcontainerRuntimes(read(entry.absPath))) add(product, version, rel);
+    }
   }
 
   if (pkg) {
@@ -250,13 +260,13 @@ function findVersions(context: RuleValidatorContext, workflows: boolean, pkg: Re
     const deps = { ...record(pkg.devDependencies), ...record(pkg.dependencies), ...record(pkg.optionalDependencies) };
     for (const [name, spec] of Object.entries(deps)) {
       if (typeof spec !== "string") continue;
-      const request = npmSpec(name, spec);
+      const request = dependencySpec(context, name, spec);
       const source = request?.type === "alias" ? request.subSpec : request;
       if (!source || !["version", "range", "tag"].includes(source.type)) continue;
       const fact = FACT_EOL.find(({ dep }) => dep && dep === source.name);
       if (!fact) continue;
       const locked = lockedDependencies(root, context.lockfiles, context.workspaceRoot)?.get(name);
-      const resolved = locked?.specifier === spec
+      const resolved = matchesLockedSpec(context, name, spec, locked)
         ? (load("semver") as typeof import("semver")).parse(locked.version)
         : null;
       if (resolved) {
@@ -269,9 +279,10 @@ function findVersions(context: RuleValidatorContext, workflows: boolean, pkg: Re
   }
 
   for (const entry of snapshot.listDir(".")) {
-    if (entry.isDir || !/^(requirements[\w.-]*\.txt|pyproject\.toml|Pipfile)$/.test(entry.name)) continue;
+    if (entry.isDir || (context.runtimeFiles && !context.runtimeFiles.has(entry.name))
+      || !/^(requirements[\w.-]*\.txt|pyproject\.toml|Pipfile)$/.test(entry.name)) continue;
     for (const dependency of djangoDependencies(entry.name, read(entry.absPath))) {
-      const m = /^django[ \t]*(==|~=)[ \t]*(\d+\.\d+)(\.\d+|\.\*)?(?:[ \t]+#.*)?$/i.exec(dependency.trim());
+      const m = /^django(?:\[[\w., \t-]+\])?[ \t]*(==|~=)[ \t]*(\d+\.\d+)(\.\d+|\.\*)?(?:[ \t]+#.*)?$/i.exec(dependency.trim());
       if (m && (m[1] === "==" || /^\.\d+$/.test(m[3] ?? ""))) add("django", m[2], entry.name);
     }
   }
@@ -279,7 +290,11 @@ function findVersions(context: RuleValidatorContext, workflows: boolean, pkg: Re
 }
 
 function djangoDependencies(file: string, text: string): string[] {
-  if (file.endsWith(".txt")) return text.split(/\r?\n/);
+  if (file.endsWith(".txt")) return text.replace(/\\\r?\n[ \t]*/g, " ").split(/\r?\n/)
+    .map((requirement) => {
+      const option = requirement.search(/--hash(?=[ \t=])/);
+      return option > 0 && /[ \t]/.test(requirement[option - 1]!) ? requirement.slice(0, option).trimEnd() : requirement;
+    });
   try {
     const toml = (load("smol-toml") as typeof import("smol-toml")).parse(text);
     const pep621 = record(toml.project).dependencies;

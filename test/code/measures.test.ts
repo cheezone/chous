@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 import * as fsutil from "../../src/fsutil";
-import { mkdirSync, mkdtempSync, symlinkSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, rmSync, symlinkSync, truncateSync, writeFileSync } from "node:fs";
 import { basename, dirname, join } from "node:path";
 import { tmpdir } from "node:os";
 import { lintWorkspace } from "../../src/rules/lint";
@@ -23,6 +23,31 @@ async function measures(files: Record<string, string | Buffer>, links: Record<st
 const lines = (n: number, width = 20) => `${"x".repeat(width)}\n`.repeat(n);
 
 describe("measures", () => {
+  it("limits simultaneously buffered source bytes even when all source files are large", async () => {
+    const root = mkdtempSync(join(tmpdir(), "chous-measures-budget-"));
+    for (let i = 0; i < 3; i++) {
+      const path = join(root, `source-${i}.ts`);
+      writeFileSync(path, "");
+      truncateSync(path, fsutil.READ_LIMIT + i);
+    }
+    let active = 0;
+    let peak = 0;
+    const read = vi.spyOn(fsutil, "readBytesAsync").mockImplementation(async () => {
+      active += fsutil.READ_LIMIT;
+      peak = Math.max(peak, active);
+      await new Promise((resolve) => setImmediate(resolve));
+      active -= fsutil.READ_LIMIT;
+      return Buffer.from("export const value = 1;\n");
+    });
+    try {
+      await lintWorkspace({ root });
+      expect(peak).toBeLessThanOrEqual(fsutil.READ_LIMIT * 2);
+    } finally {
+      read.mockRestore();
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+
   it("recognizes programming and markup suffixes without counting data, prose, or notebook containers", () => {
     const names = ["Button.TSX", "main.gradle", "theme.scss", "view.html.erb", "template.nim.cfg",
       "notes.md", "table.csv", "diagram.svg", "app.json", "session.ipynb", "sample.mod"];

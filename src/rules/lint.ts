@@ -11,8 +11,8 @@ import { visible } from "./report";
 import { noteScanError } from "../scan-errors";
 
 /** Validate one root (the repo, or one workspace package) against its rules. */
-async function checkRoot(root: string, rules: Rule[], snapshot: WorkspaceSnapshot, lockfiles: Map<string, ProjectLock>, today?: string, workspaceRoot?: string): Promise<Issue[]> {
-  const context: RuleValidatorContext = { root, snapshot, rawIssues: [], lockfiles, today, workspaceRoot };
+async function checkRoot(root: string, rules: Rule[], snapshot: WorkspaceSnapshot, lockfiles: Map<string, ProjectLock>, opts: Pick<RuleValidatorContext, "today" | "workspaceRoot" | "workspaceBoundary" | "runtimeFiles">): Promise<Issue[]> {
+  const context: RuleValidatorContext = { root, snapshot, rawIssues: [], lockfiles, ...opts };
   for (const rule of rules) {
     try {
       const pending = validate(rule, context);
@@ -48,6 +48,7 @@ export async function lintWorkspace(opts: {
   relevantDirs?: Set<string>;
   gitIndex?: BuildSnapshotOptions["gitIndex"];
   gitRoot?: string;
+  workspaceBoundary?: string;
   /** YYYY-MM-DD; defaults to today. End-of-life checks compare against it. */
   today?: string;
   /** Directories, relative to root, left out: repositories checked on their own. */
@@ -61,25 +62,42 @@ export async function lintWorkspace(opts: {
     (snapshot.byRel.has("pnpm-workspace.yaml") && workspacesField(readManifest(snapshot.manifest.path, snapshot.manifest.raw)?.workspaces) !== undefined);
   const taste = resolveTaste(root, { monorepo });
   const lockfiles = new Map<string, ProjectLock>();
-  const workspaceRoot = !opts.gitIndex && !monorepo && snapshot.manifest.exists && !LOCKFILES.some((lock) => snapshot.byRel.has(lock))
+  const workspaceRoot = !opts.gitIndex && !monorepo && snapshot.manifest.exists
     ? await enclosingWorkspace(root) : undefined;
-  const issues = await checkRoot(root, taste.rules, snapshot, lockfiles, today, workspaceRoot);
-
-  const seen = new Set(issues.map(issueKey));
-  // Projects of their own inside the repository, outside the workspace: a package.json with its own lockfile.
-  const packages = snapshot.workspace.packages;
   const ancestors = ancestorDirs(relevantDirs);
   const governing = new Set<string>();
+  const inheritedRuntimes = new Map<string, Set<string>>();
   for (const selected of relevantDirs ?? []) {
-    for (let dir = selected; dir !== ".";) {
-      if (snapshot.byRel.has(`${dir}/package.json`) || PROJECT_RUNTIME_FILES.some((file) => snapshot.byRel.has(`${dir}/${file}`))) {
+    if (selected === ".") continue;
+    const runtimeFiles = new Set(PROJECT_RUNTIME_FILES);
+    let needManifest = true;
+    for (let dir = selected;;) {
+      const base = dir === "." ? "" : dir + "/";
+      if (needManifest && snapshot.byRel.has(base + "package.json")) {
+        needManifest = false;
         if (ancestors.has(dir)) governing.add(dir);
-        break;
       }
+      for (const file of runtimeFiles) {
+        if (!snapshot.byRel.has(base + file)) continue;
+        runtimeFiles.delete(file);
+        if (ancestors.has(dir)) governing.add(dir);
+        const inherited = inheritedRuntimes.get(dir) ?? new Set<string>();
+        inherited.add(file);
+        inheritedRuntimes.set(dir, inherited);
+      }
+      if (dir === ".") break;
       const slash = dir.lastIndexOf("/");
       dir = slash < 0 ? "." : dir.slice(0, slash);
     }
   }
+  const empty = new Set<string>();
+  const issues = await checkRoot(root, taste.rules, snapshot, lockfiles, {
+    today, workspaceRoot, workspaceBoundary: opts.workspaceBoundary,
+    ...(opts.workspaceBoundary ? { runtimeFiles: inheritedRuntimes.get(".") ?? empty } : {}),
+  });
+  const seen = new Set(issues.map(issueKey));
+  // Projects of their own inside the repository, outside the workspace: a package.json with its own lockfile.
+  const packages = snapshot.workspace.packages;
   const nested = [...snapshot.byRel.values()]
     .filter((e) => !e.isDir && e.name === "package.json" && e.relPath.includes("/") && !snapshot.notOurs.test(e.relPath) && !IN_TESTS.test(e.relPath))
     .map((e) => e.relPath.slice(0, e.relPath.lastIndexOf("/")))
@@ -91,7 +109,10 @@ export async function lintWorkspace(opts: {
   for (const [dir, project] of projectSnapshots(snapshot, projects)) {
     const options = workspaceDirs.has(dir) ? { workspacePackage: true } : { nestedProject: true };
     const projectTaste = resolveTaste(project.root, options);
-    for (const issue of await checkRoot(project.root, projectTaste.rules, project, lockfiles, today, options.workspacePackage ? root : undefined)) {
+    const runtimeFiles = governing.has(dir) && !inScanScope(dir + "/", relevantDirs) ? inheritedRuntimes.get(dir) ?? empty : undefined;
+    for (const issue of await checkRoot(project.root, projectTaste.rules, project, lockfiles, {
+      today, runtimeFiles, workspaceRoot: options.workspacePackage ? root : undefined,
+    })) {
       if (seen.has(issueKey(issue))) continue;
       seen.add(issueKey(issue));
       issues.push(fromProject(dir, issue));

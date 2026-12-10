@@ -25,9 +25,18 @@ async function identity(entry: VfsEntry): Promise<{ id: string; size: number } |
 }
 
 /** Limit outstanding reads and preserve the snapshot's order. */
-async function* batches<T, R>(items: T[], width: number, read: (item: T) => Promise<R>) {
-  for (let offset = 0; offset < items.length; offset += width) {
-    const batch = items.slice(offset, offset + width);
+async function* batches<T, R>(items: T[], width: number, read: (item: T) => Promise<R>, bytes?: (item: T) => number) {
+  for (let offset = 0; offset < items.length;) {
+    let end = offset + 1;
+    let pendingBytes = bytes?.(items[offset]!) ?? 0;
+    while (end < items.length && end - offset < width) {
+      const next = bytes?.(items[end]!) ?? 0;
+      if (pendingBytes + next > READ_LIMIT * 2) break;
+      pendingBytes += next;
+      end++;
+    }
+    const batch = items.slice(offset, end);
+    offset = end;
     const values = await Promise.all(batch.map(read));
     for (let i = 0; i < batch.length; i++) yield [batch[i]!, values[i]!] as const;
   }
@@ -258,7 +267,8 @@ export async function checkMeasures(rule: MeasuresRule, context: RuleValidatorCo
 
   const hashes = new Map<string, string | undefined>();
   for (const entry of files) if (entry.stagedBlob) hashes.set(entry.relPath, entry.stagedBlob.oid);
-  for await (const [entry, text] of batches(sources, 8, (entry) => readBytesAsync(entry.absPath))) {
+  const bytesToRead = (entry: VfsEntry) => Math.min(ours.get(entry.relPath)!, READ_LIMIT);
+  for await (const [entry, text] of batches(sources, 8, (entry) => readBytesAsync(entry.absPath, bytesToRead(entry)), bytesToRead)) {
     const rel = entry.relPath;
     const size = ours.get(rel)!;
     // Reuse a complete read for same-size copy candidates. Prefixes still need a full hash.

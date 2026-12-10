@@ -6,11 +6,13 @@ import type { TFunction } from "../i18n";
 import { visible } from "../rules/report";
 import { READ_LIMIT, readBytes } from "../fsutil";
 import { gitExecutable } from "./git-executable";
-import { isEmptyGitBlob, type StagedBlob, type Tracked } from "./git-index";
+import { indexedConflictMarkers, isEmptyGitBlob, type StagedBlob, type Tracked } from "./git-index";
 import { ancestorDirs, inScanScope, looksLikeMonorepo, PROJECT_CONTEXT_FILES } from "./snapshot";
 import { INSTALLERS } from "../taste/hygiene";
 
 type IndexFile = { path: string; oid: string };
+type ConflictCandidates = { changed: ReadonlySet<string>; candidates: Set<string> };
+const CONFLICT_START = Buffer.from("<<<<<<<");
 
 /** Root configuration supplies context; a subdirectory still bounds the selected tree. */
 function gitScanScope(paths: string[], subdir: string): Set<string> | undefined {
@@ -27,7 +29,7 @@ const readLimit = (name: string) => ["pnpm-lock.yaml", "package-lock.json", "npm
   ? 128 * 1024 * 1024 : READ_LIMIT;
 
 /** Checkout conversions do not run when Git serves the stored blob bytes. */
-async function exportBlobs(executable: string, cwd: string, env: NodeJS.ProcessEnv, checkout: string, files: IndexFile[], blobs: Map<string, StagedBlob>) {
+async function exportBlobs(executable: string, cwd: string, env: NodeJS.ProcessEnv, checkout: string, files: IndexFile[], blobs: Map<string, StagedBlob>, conflicts?: ConflictCandidates) {
   const git = spawn(executable, ["--no-optional-locks", "--no-replace-objects", "cat-file", "--batch"], {
     cwd, env, windowsHide: true, stdio: ["pipe", "pipe", "ignore"],
   });
@@ -63,6 +65,8 @@ async function exportBlobs(executable: string, cwd: string, env: NodeJS.ProcessE
       if (actual !== oid || kind !== "blob" || !Number.isSafeInteger(length) || length < 0) throw new Error("Invalid Git blob");
       const file = join(checkout, path);
       const limit = readLimit(basename(path));
+      let lookForConflict = Boolean(conflicts?.changed.has(path) && length <= READ_LIMIT);
+      let previous: Buffer | undefined;
       const tail = length > limit && INSTALLERS.some((installer) => installer.trailer && installer.ext.test(path))
         ? Buffer.alloc(Math.min(512, length)) : undefined;
       const parent = dirname(file);
@@ -77,6 +81,18 @@ async function exportBlobs(executable: string, cwd: string, env: NodeJS.ProcessE
         while (remaining > 0) {
           if (!pending.length) pending = await next();
           const bytes = consume(remaining);
+          // A block cannot open without this token. Git still interprets candidates.
+          if (lookForConflict) {
+            const boundary = previous && Buffer.concat([previous, bytes.subarray(0, CONFLICT_START.length - 1)]);
+            if (bytes.includes(CONFLICT_START) || boundary?.includes(CONFLICT_START)) {
+              conflicts!.candidates.add(path);
+              lookForConflict = false;
+            } else {
+              previous = bytes.at(-1) === CONFLICT_START[0]
+                ? (bytes.length < CONFLICT_START.length && boundary ? boundary : bytes).subarray(1 - CONFLICT_START.length)
+                : undefined;
+            }
+          }
           const prefix = Math.min(bytes.length, limit - stored);
           for (let written = 0; written < prefix;) written += writeSync(fd, bytes, written, prefix - written);
           stored += prefix;
@@ -103,7 +119,7 @@ async function exportBlobs(executable: string, cwd: string, env: NodeJS.ProcessE
 
 /** Select paths from Git and, for staged scans, read a private copy of the index. */
 export async function withGitChanges<T>(cwd: string, mode: "changed" | "staged", ref: string | undefined, t: TFunction,
-  scan: (root: string, paths: string[], contentsRoot: string, scope: Set<string> | undefined, gitIndex?: Tracked) => Promise<T>): Promise<T> {
+  scan: (root: string, paths: string[], contentsRoot: string, scope: Set<string> | undefined, gitIndex?: Tracked, subdir?: string) => Promise<T>): Promise<T> {
   const executable = gitExecutable();
   if (!executable) throw new Error(t("cli.error.gitNotFound"));
   const env: NodeJS.ProcessEnv = { ...process.env, GIT_NO_LAZY_FETCH: "1", GIT_ALLOW_PROTOCOL: "" };
@@ -167,7 +183,7 @@ export async function withGitChanges<T>(cwd: string, mode: "changed" | "staged",
     const untracked = requireGit(["ls-files", "--full-name", "--others", "--exclude-standard", "-z", "--", "."]);
     // Both lists are relative to Git's root, even if cwd uses a Windows short name or junction.
     const paths = safePaths((changed + untracked).split("\0"));
-    return scan(root, paths, root, gitScanScope(paths, subdir));
+    return scan(root, paths, root, gitScanScope(paths, subdir), undefined, subdir);
   }
 
   const indexPath = requireGit(["rev-parse", "--path-format=absolute", "--git-path", "index"]).replace(/\r?\n$/, "");
@@ -225,8 +241,9 @@ export async function withGitChanges<T>(cwd: string, mode: "changed" | "staged",
     }
     const blobs = new Map<string, StagedBlob>();
     gitIndex.blobs = blobs;
+    const conflicts: ConflictCandidates = { changed: new Set(paths), candidates: new Set() };
     try {
-      if (materialized.length) await exportBlobs(executable, root, env, checkout, materialized, blobs);
+      if (materialized.length) await exportBlobs(executable, root, env, checkout, materialized, blobs, conflicts);
       if (otherManifests.length && looksLikeMonorepo(checkout)) {
         await exportBlobs(executable, root, env, checkout, otherManifests, blobs);
       }
@@ -234,7 +251,12 @@ export async function withGitChanges<T>(cwd: string, mode: "changed" | "staged",
       const detail = visible(error instanceof Error ? error.message : String(error));
       throw new Error(t("cli.error.gitChanges", { detail }));
     }
-    return await scan(root, paths, checkout, scope, gitIndex);
+    gitIndex.conflicts = indexedConflictMarkers(root, env.GIT_INDEX_FILE, conflicts.candidates);
+    try {
+      return await scan(root, paths, checkout, scope, gitIndex, subdir);
+    } finally {
+      await gitIndex.conflicts;
+    }
   } finally {
     rmSync(scratch, { recursive: true, force: true });
   }

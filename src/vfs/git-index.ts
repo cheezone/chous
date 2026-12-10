@@ -53,6 +53,7 @@ export type StagedBlob = { oid: string; size: number; tail?: Buffer };
 
 export type Tracked = {
   files: Set<string>;
+  conflicts?: Promise<Map<string, number>>;
   blobs?: ReadonlyMap<string, StagedBlob>;
   /** Stage-zero regular files with the empty blob as their content. */
   emptyFiles?: Set<string>;
@@ -219,43 +220,57 @@ export function undeclaredSubmodules(root: string, index: Tracked): string[] {
 /** Find the first complete conflict block in each indexed text file. */
 const runGit = promisify(execFile);
 
-export async function indexedConflictMarkers(root: string): Promise<Map<string, number>> {
+export async function indexedConflictMarkers(root: string, indexPath?: string, selected?: ReadonlySet<string>): Promise<Map<string, number>> {
   const found = new Map<string, number>();
+  if (selected?.size === 0) return found;
   const dir = gitDir(root);
   const git = gitExecutable();
   if (!dir || !git) return found;
-  let stdout: string;
-  try {
-    ({ stdout } = await runGit(git, [
-      "--no-replace-objects", "--no-optional-locks", "-c", "core.fsmonitor=false",
-      "--git-dir", dir, "--work-tree", root, "grep", "--cached", "--no-recurse-submodules",
-      "--no-textconv", "--full-name", "--no-heading", "--no-break", "--no-column", "--color=never",
-      "-I", "-n", "-z", "-o", "-E", "-e", "^(<{7}[[:blank:]]|={7}[[:space:]]*$|>{7}[[:blank:]])", "--",
-    ], {
-      cwd: root,
-      env: { ...process.env, GIT_NO_LAZY_FETCH: "1", GIT_ALLOW_PROTOCOL: "", GIT_INDEX_FILE: resolve(dir, "index") },
-      encoding: "utf8", timeout: 10_000, maxBuffer: READ_LIMIT, windowsHide: true,
-    }));
-  } catch {
-    return found;
-  }
-
-  let previous: string | undefined;
-  const blocks: Array<{ line: number; separated: boolean }> = [];
-  // Git emits path NUL line-number NUL match LF, even for paths containing newlines.
-  for (const [, path, line, marker] of stdout.matchAll(/([^\0]+)\0(\d+)\0([<=>])[^\n]*\n/g)) {
-    if (path !== previous) {
-      blocks.length = 0;
-      previous = path;
+  const batches: string[][] = [[]];
+  let commandLength = 0;
+  for (const path of selected ?? []) {
+    const pathspec = ":(top,literal)" + path;
+    if (commandLength && commandLength + pathspec.length + 3 > 16_000) {
+      batches.push([]);
+      commandLength = 0;
     }
-    if (marker === "<") {
-      blocks.push({ line: Number(line), separated: false });
-    } else if (marker === "=") {
-      const block = blocks.at(-1);
-      if (block) block.separated = true;
-    } else {
-      const block = blocks.pop();
-      if (block?.separated && block.line < (found.get(path!) ?? Infinity)) found.set(path!, block.line);
+    batches.at(-1)!.push(pathspec);
+    commandLength += pathspec.length + 3;
+  }
+  for (const pathspecs of batches) {
+    let stdout: string;
+    try {
+      ({ stdout } = await runGit(git, [
+        "--no-replace-objects", "--no-optional-locks", "-c", "core.fsmonitor=false",
+        "--git-dir", dir, "--work-tree", root, "grep", "--cached", "--no-recurse-submodules",
+        "--no-textconv", "--full-name", "--no-heading", "--no-break", "--no-column", "--color=never",
+        ...(selected ? ["--threads", "2"] : []),
+        "-I", "-n", "-z", "-o", "-E", "-e", "^(<{7}[[:blank:]]|={7}[[:space:]]*$|>{7}[[:blank:]])", "--", ...pathspecs,
+      ], {
+        cwd: root,
+        env: { ...process.env, GIT_NO_LAZY_FETCH: "1", GIT_ALLOW_PROTOCOL: "", GIT_INDEX_FILE: indexPath ?? resolve(dir, "index") },
+        encoding: "utf8", timeout: 10_000, maxBuffer: READ_LIMIT, windowsHide: true,
+      }));
+    } catch {
+      continue;
+    }
+    let previous: string | undefined;
+    const blocks: Array<{ line: number; separated: boolean }> = [];
+    // Git emits path NUL line-number NUL match LF, even for paths containing newlines.
+    for (const [, path, line, marker] of stdout.matchAll(/([^\0]+)\0(\d+)\0([<=>])[^\n]*\n/g)) {
+      if (path !== previous) {
+        blocks.length = 0;
+        previous = path;
+      }
+      if (marker === "<") {
+        blocks.push({ line: Number(line), separated: false });
+      } else if (marker === "=") {
+        const block = blocks.at(-1);
+        if (block) block.separated = true;
+      } else {
+        const block = blocks.pop();
+        if (block?.separated && block.line < (found.get(path!) ?? Infinity)) found.set(path!, block.line);
+      }
     }
   }
   return found;

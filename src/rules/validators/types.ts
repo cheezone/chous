@@ -11,6 +11,10 @@ export interface RuleValidatorContext {
   lockfiles: Map<string, ProjectLock>;
   /** The discovered workspace root, for a member sharing its lockfile. */
   workspaceRoot?: string;
+  /** Git invocation directory, relative to the scan root with a trailing slash. */
+  workspaceBoundary?: string;
+  /** Runtime configuration inherited from this directory in a narrowed scan. */
+  runtimeFiles?: ReadonlySet<string>;
   goPackages?: Map<string, string>;
   rustPathNames?: Map<string, string[]>;
   /** YYYY-MM-DD; defaults to the real date. Lets tests pin "now". */

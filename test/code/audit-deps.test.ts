@@ -1,13 +1,20 @@
-import { expect, it } from "vitest";
-import { mkdirSync, mkdtempSync, symlinkSync, writeFileSync } from "node:fs";
+import { afterEach, expect, it } from "vitest";
+import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { getT } from "../../src/i18n";
 import { lintWorkspace } from "../../src/rules/lint";
 import { reportToJSON } from "../../src/rules/report";
 
+const roots: string[] = [];
+const native = join(import.meta.dirname, "../fixtures/native-lockfiles");
+afterEach(() => {
+  for (const root of roots.splice(0)) rmSync(root, { recursive: true, force: true });
+});
+
 function project() {
   const root = mkdtempSync(join(tmpdir(), "chous-deps-audit-"));
+  roots.push(root);
   return {
     root,
     write(path: string, content: unknown) {
@@ -31,19 +38,19 @@ const keys = async (root: string) => (await lintWorkspace({ root })).issues.map(
 
 const message = "Use the replacement instead.";
 
-function pnpmLock(specifier: string, importer = ".") {
+function pnpmLock(specifier: string, importer = ".", dependencyName = name, version = "1.2.3") {
   return `lockfileVersion: '9.0'
 importers:
   ${importer}:
     dependencies:
-      ${name}:
+      ${JSON.stringify(dependencyName)}:
         specifier: ${JSON.stringify(specifier)}
-        version: 1.2.3
+        version: ${version}
 packages:
-  ${name}@1.2.3:
+  ${JSON.stringify(`${dependencyName}@${version}`)}:
     deprecated: ${message}
 snapshots:
-  ${name}@1.2.3: {}
+  ${JSON.stringify(`${dependencyName}@${version}`)}: {}
 `;
 }
 
@@ -163,4 +170,44 @@ it("uses the requested npm package identity for known deprecations", async () =>
   expect(await keys(root)).not.toContain("issue.deps.obsolete");
   write("package.json", { name: "root", dependencies: { localName: "npm:moment@latest" } });
   expect(await keys(root)).toContain("issue.deps.obsolete");
+});
+
+it("does not attribute an incompatible hoisted npm peer to a workspace member", async () => {
+  const findings = await deprecations(join(native, "npm-optional-peer"));
+  expect(findings).toHaveLength(1);
+  expect(findings[0]).toMatchObject({ path: "package.json", name: "bootstrap", version: "3.4.1" });
+});
+
+it("uses the shared catalog when the member has its own pnpm lock", async () => {
+  const root = join(native, "pnpm-member-catalog");
+  const member = await deprecations(join(root, "packages/member"));
+  expect(member).toHaveLength(1);
+  expect(member[0]).toMatchObject({ path: "package.json", name: "bootstrap", version: "3.4.1" });
+  expect(await deprecations(root)).toEqual([{ ...member[0], path: "packages/member/package.json" }]);
+});
+
+it("reads pnpm 8 standalone lockfiles with top-level dependencies", async () => {
+  const findings = await deprecations(join(native, "pnpm-v6-standalone"));
+  expect(findings).toHaveLength(1);
+  expect(findings[0]).toMatchObject({ path: "package.json", name: "bootstrap", version: "3.4.1" });
+});
+
+it("uses the current pnpm catalog for known deprecations and framework end of life", async () => {
+  const { root, write } = project();
+  write("package.json", { name: "root", dependencies: { moment: "catalog:", "@angular/core": "catalog:" } });
+  write("pnpm-workspace.yaml", `packages: []
+catalog:
+  moment: 2.29.4
+  '@angular/core': 12.2.0
+`);
+  expect(await keys(root)).toEqual(expect.arrayContaining(["issue.deps.obsolete", "issue.lifecycle.unsupported"]));
+  write("package.json", { name: "root", dependencies: { "@angular/core": "catalog:" } });
+  write("pnpm-workspace.yaml", "packages: []\ncatalog:\n  '@angular/core': 20.0.0\n");
+  write("pnpm-lock.yaml", pnpmLock("catalog:", ".", "@angular/core", "12.2.0").replace("importers:", `catalogs:
+  default:
+    '@angular/core':
+      specifier: 12.2.0
+      version: 12.2.0
+importers:`));
+  expect(await keys(root)).not.toContain("issue.lifecycle.unsupported");
 });

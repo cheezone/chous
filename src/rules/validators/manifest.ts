@@ -78,6 +78,10 @@ function majorOf(name: string, spec: string): string | undefined {
 /** Monorepo root: one major version per dependency across packages. */
 export function checkWorkspace(rule: WorkspaceRule, context: RuleValidatorContext): void {
   const { root, snapshot } = context;
+  const inBoundary = (dir: string) => {
+    const boundary = context.workspaceBoundary;
+    return !boundary || (dir !== "." && (`${dir}/`.startsWith(boundary) || boundary.startsWith(`${dir}/`)));
+  };
   const manifests: Array<{ dir: string; pkg: Manifest }> = [];
   for (const dir of [".", ...snapshot.workspace.packages.filter((p) => !context.snapshot.notOurs.test(`${p}/`))]) {
     const pkg = readManifest(resolve(root, dir, "package.json"), dir === "." ? snapshot.manifest.raw : undefined);
@@ -96,7 +100,7 @@ export function checkWorkspace(rule: WorkspaceRule, context: RuleValidatorContex
     byName.set(pkg.name, files);
   }
   for (const [name, files] of byName) {
-    if (files.length < 2) continue;
+    if (files.length < 2 || !files.some((file) => inBoundary(file.slice(0, -"/package.json".length)))) continue;
     context.rawIssues.push(issueFromRule(rule, {
       path: `${snapshot.manifest.path}#name:${name}`,
       displayPath: "package.json",
@@ -135,7 +139,7 @@ export function checkWorkspace(rule: WorkspaceRule, context: RuleValidatorContex
   const yamlList = pnpmWorkspacePatterns(resolve(root, "pnpm-workspace.yaml"));
   const rootPkg = manifests.find((m) => m.dir === ".")?.pkg;
   const jsonList = workspacesField(rootPkg?.workspaces);
-  if (yamlList && jsonList && !sameList(yamlList, jsonList)) {
+  if (!context.workspaceBoundary && yamlList && jsonList && !sameList(yamlList, jsonList)) {
     context.rawIssues.push(issueFromRule(rule, {
       path: `${snapshot.manifest.path}#workspaces`,
       displayPath: "package.json (workspaces)",
@@ -154,6 +158,7 @@ export function checkWorkspace(rule: WorkspaceRule, context: RuleValidatorContex
         return { path: dir === "." ? "package.json" : `${dir}/package.json`, spec };
       }),
     );
+    if (!versions.some(({ path }) => inBoundary(path.includes("/") ? path.slice(0, -"/package.json".length) : "."))) continue;
     context.rawIssues.push(issueFromRule(rule, {
       path: `${snapshot.manifest.path}#drift:${name}`,
       displayPath: "package.json",

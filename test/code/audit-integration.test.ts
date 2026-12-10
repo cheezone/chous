@@ -151,6 +151,72 @@ it("checks the enclosing project's configuration without scanning sibling trees"
   });
 }));
 
+it("does not fail a scoped workspace scan over an unrelated sibling name collision", () => inTemp((root) => {
+  git(root, "init", "-q");
+  write(root, "package.json", '{"name":"root","private":true}');
+  write(root, "pnpm-workspace.yaml", "packages: ['packages/*']\n");
+  write(root, "packages/a/package.json", '{"name":"member-a"}');
+  write(root, "packages/b/package.json", '{"name":"duplicate"}');
+  write(root, "packages/c/package.json", '{"name":"duplicate"}');
+  write(root, "packages/a/src/item.ts", "export const item = 1;\n");
+  git(root, "add", ".");
+  git(root, "commit", "-qm", "Base");
+  write(root, "packages/a/src/item.ts", "export const item = 2;\n");
+  git(root, "add", ".");
+  for (const mode of ["--changed=HEAD", "--staged"]) {
+    expect(check(join(root, "packages/a/src"), mode)).toEqual({ code: 0, findings: [] });
+    expect(check(root, mode).findings).toMatchObject([{ key: "issue.workspace.duplicateNames" }]);
+  }
+  write(root, "packages/a/package.json", '{"name":"duplicate"}');
+  git(root, "add", "packages/a/package.json");
+  for (const mode of ["--changed=HEAD", "--staged"]) {
+    expect(check(join(root, "packages/a/src"), mode).findings).toMatchObject([{
+      key: "issue.workspace.duplicateNames",
+      details: { files: ["packages/a/package.json", "packages/b/package.json", "packages/c/package.json"] },
+    }]);
+  }
+}));
+
+it("keeps separate Node and Python configuration ancestors", () => inTemp((root) => {
+  git(root, "init", "-q");
+  write(root, "project/.nvmrc", "16\n");
+  write(root, "project/src/.python-version", "3.8\n");
+  write(root, "project/src/deep/file.ts", "export const value = 1;\n");
+  git(root, "add", ".");
+  git(root, "commit", "-qm", "Base");
+  write(root, "project/src/deep/file.ts", "export const value = 2;\n");
+  git(root, "add", ".");
+  expect(check(join(root, "project/src/deep"), "--staged").findings).toEqual(expect.arrayContaining([
+    expect.objectContaining({ key: "issue.lifecycle.ended", path: "project/.nvmrc (Node 16)" }),
+    expect.objectContaining({ key: "issue.lifecycle.ended", path: "project/src/.python-version (Python 3.8)" }),
+  ]));
+}));
+
+it("does not report an overridden parent Node pin when inheriting Python from it", () => inTemp((root) => {
+  git(root, "init", "-q");
+  write(root, "project/.nvmrc", "16\n");
+  write(root, "project/.python-version", "3.8\n");
+  write(root, "project/src/.nvmrc", "24\n");
+  write(root, "project/src/deep/file.ts", "export const value = 1;\n");
+  git(root, "add", ".");
+  git(root, "commit", "-qm", "Base");
+  write(root, "project/src/deep/file.ts", "export const value = 2;\n");
+  git(root, "add", ".");
+  const { findings } = check(join(root, "project/src/deep"), "--staged");
+  expect(findings.map(({ path }: { path: string }) => path)).toEqual(["project/.python-version (Python 3.8)"]);
+}));
+
+it("finds conflict markers in the staged blob after the working copy is cleaned", () => inTemp((root) => {
+  git(root, "init", "-q");
+  write(root, "src/file.txt", "base\n");
+  git(root, "add", ".");
+  git(root, "commit", "-qm", "Base");
+  write(root, "src/file.txt", "<<<<<<< HEAD\nleft\n=======\nright\n>>>>>>> branch\n");
+  git(root, "add", ".");
+  write(root, "src/file.txt", "clean\n");
+  expect(check(root, "--staged").findings).toMatchObject([{ key: "issue.leftover.conflictMarkers", details: { files: [{ path: "src/file.txt", line: 1 }] } }]);
+}));
+
 it("keeps out-of-scope blobs off disk and bounds the local copy of a large staged blob", async () => {
   const root = mkdtempSync(join(tmpdir(), "chous-stage-size-"));
   try {
