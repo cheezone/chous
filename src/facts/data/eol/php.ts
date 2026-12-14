@@ -1,0 +1,23 @@
+// Written by `pnpm run sync` from https://www.php.net/eol.php — do not edit.
+export default [
+  { version: "3.0", date: "2000-10-20" },
+  { version: "4.0", date: "2001-06-23" },
+  { version: "4.1", date: "2002-03-12" },
+  { version: "4.2", date: "2002-09-06" },
+  { version: "4.3", date: "2005-03-31" },
+  { version: "4.4", date: "2008-08-07" },
+  { version: "5.0", date: "2005-09-05" },
+  { version: "5.1", date: "2006-08-24" },
+  { version: "5.2", date: "2011-01-06" },
+  { version: "5.3", date: "2014-08-14" },
+  { version: "5.4", date: "2015-09-03" },
+  { version: "5.5", date: "2016-07-21" },
+  { version: "5.6", date: "2018-12-31" },
+  { version: "7.0", date: "2019-01-10" },
+  { version: "7.1", date: "2019-12-01" },
+  { version: "7.2", date: "2020-11-30" },
+  { version: "7.3", date: "2021-12-06" },
+  { version: "7.4", date: "2022-11-28" },
+  { version: "8.0", date: "2023-11-26" },
+  { version: "8.1", date: "2025-12-31" },
+] as const;

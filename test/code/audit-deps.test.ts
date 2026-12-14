@@ -202,7 +202,7 @@ catalog:
 `);
   expect(await keys(root)).toEqual(expect.arrayContaining(["issue.deps.obsolete", "issue.lifecycle.unsupported"]));
   write("package.json", { name: "root", dependencies: { "@angular/core": "catalog:" } });
-  write("pnpm-workspace.yaml", "packages: []\ncatalog:\n  '@angular/core': 20.0.0\n");
+  write("pnpm-workspace.yaml", "packages: []\ncatalog:\n  '@angular/core': 22.0.0\n");
   write("pnpm-lock.yaml", pnpmLock("catalog:", ".", "@angular/core", "12.2.0").replace("importers:", `catalogs:
   default:
     '@angular/core':

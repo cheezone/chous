@@ -4,7 +4,7 @@
 
 每一行都是工具、平台或包作者对自己的说法，背后有他们的原话（`chous --verbose` 会显示）。项目违背它时，chous 就报出来。
 
-17 个工具 · 10 条关于文件的事实 · 2 条不该提交的路径 · 8 份停止维护时间表 · 6 条 npm 包。
+20 个工具 · 10 条关于文件的事实 · 2 条不该提交的路径 · 12 份停止维护时间表 · 6 条 npm 包。
 
 「真实命中」统计回归语料（`test/corpus.json`：锁定 commit 的真实仓库，每条结论都人工核对过）里的结论。「尚未见到」表示那里还没有仓库违反它：这条事实已对照工具原话和正反例检验，还没有在真实项目里遇到过。
 
@@ -46,7 +46,7 @@
 
 调研于 2026-11。
 
-停止维护：Angular 2 到 19 官方已不再支持（没有给出日期）。来源：angular.dev；真实命中：尚未见到
+停止维护：Angular 2 到 20 官方已不再支持（没有给出日期）。来源：angular.dev；真实命中：Monisha-JR/Task_Management_With_AI
 
 ### Electron
 
@@ -89,11 +89,13 @@
 
 ### Go
 
-调研于 2026-11。
+调研于 2026-12。
 
 | 品味 | chous 说 | 来源 | 真实命中 |
 |---|---|---|---|
 | 约定 | package …：Go 的包名是一个小写单词，不用下划线，也不用驼峰 | go.dev | QuantumNous/new-api, ollama/ollama |
+
+停止维护：Go 的 26 个版本，从 1.0 到 1.25；最近一个在 2026-08-19 停止维护。来源：go.dev；真实命中：laravel/framework
 
 ### Dart
 
@@ -120,6 +122,12 @@
 |---|---|---|---|
 | 约定 | 不是 snake_case 的 Elixir 文件（… 个，如 …）：Elixir 命名约定规定文件名按模块名的 snake_case 来写 | hexdocs.pm | plausible/analytics |
 
+### Ruby
+
+调研于 2026-12。
+
+停止维护：Ruby 的 10 个版本，从 2.1 到 3.2；最近一个在 2026-04-01 停止维护。来源：ruby-lang.org；真实命中：python/pythondotorg
+
 ### Composer (PSR-4)
 
 调研于 2026-11。
@@ -127,6 +135,18 @@
 | 品味 | chous 说 | 来源 | 真实命中 |
 |---|---|---|---|
 | 约定 | 文件名和所声明的类名不一致（… 个，如 ….php 声明的是 …）：PSR-4 规定文件名与类名一致，大小写也要一致 | php-fig.org | matomo-org/matomo, filamentphp/filament, laravel/framework |
+
+### PHP
+
+调研于 2026-12。
+
+停止维护：PHP 的 20 个版本，从 3.0 到 8.1；最近一个在 2025-12-31 停止维护。来源：php.net；真实命中：matomo-org/matomo, M-ElSibaii/pdtspt
+
+### .NET
+
+调研于 2026-12。
+
+停止维护：.NET 的 12 个版本，从 1.0 到 9.0；最近一个在 2026-11-10 停止维护。来源：dotnet.microsoft.com；真实命中：dotnet-architecture/eShopOnWeb
 
 ### JetBrains IDEs
 

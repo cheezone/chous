@@ -4,7 +4,7 @@
 
 Each line is something a tool, platform or package author states about itself, with their own words behind it (`chous --verbose` shows them). chous reports it when a project goes against it.
 
-17 tools · 10 facts about files · 2 paths that should not be committed · 8 end-of-life schedules · 6 npm package entries.
+20 tools · 10 facts about files · 2 paths that should not be committed · 12 end-of-life schedules · 6 npm package entries.
 
 “Seen in real projects” counts findings in the regression corpus (`test/corpus.json`: real repositories at pinned commits, every finding checked by hand). “not yet” means no repository there breaks it: the fact is checked against the tool's own words and examples, not yet against the wild.
 
@@ -46,7 +46,7 @@ End of life: 3 versions of Nuxt, from 1 to 3; the latest ended on 2026-07-31. So
 
 Researched 2026-11.
 
-End of life: Angular 2 to 19 are no longer supported (no date given). Source: angular.dev · Seen in real projects: not yet
+End of life: Angular 2 to 20 are no longer supported (no date given). Source: angular.dev · Seen in real projects: Monisha-JR/Task_Management_With_AI
 
 ### Electron
 
@@ -89,11 +89,13 @@ End of life: 20 versions of Django, from 1.3 to 5.1; the latest ended on 2026-04
 
 ### Go
 
-Researched 2026-11.
+Researched 2026-12.
 
 | Taste | chous says | Source | Seen in real projects |
 |---|---|---|---|
 | Convention | package …: Go package names are lower case and single words, with no underscores or mixedCaps | go.dev | QuantumNous/new-api, ollama/ollama |
+
+End of life: 26 versions of Go, from 1.0 to 1.25; the latest ended on 2026-08-19. Source: go.dev · Seen in real projects: laravel/framework
 
 ### Dart
 
@@ -120,6 +122,12 @@ Researched 2026-11.
 |---|---|---|---|
 | Convention | Elixir files not in snake_case (…, e.g. …): Elixir's naming conventions say file names follow the module in snake_case | hexdocs.pm | plausible/analytics |
 
+### Ruby
+
+Researched 2026-12.
+
+End of life: 10 versions of Ruby, from 2.1 to 3.2; the latest ended on 2026-04-01. Source: ruby-lang.org · Seen in real projects: python/pythondotorg
+
 ### Composer (PSR-4)
 
 Researched 2026-11.
@@ -127,6 +135,18 @@ Researched 2026-11.
 | Taste | chous says | Source | Seen in real projects |
 |---|---|---|---|
 | Convention | files named unlike the class they declare (…, e.g. ….php declares …): PSR-4 says the file name matches the class name, case included | php-fig.org | matomo-org/matomo, filamentphp/filament, laravel/framework |
+
+### PHP
+
+Researched 2026-12.
+
+End of life: 20 versions of PHP, from 3.0 to 8.1; the latest ended on 2025-12-31. Source: php.net · Seen in real projects: matomo-org/matomo, M-ElSibaii/pdtspt
+
+### .NET
+
+Researched 2026-12.
+
+End of life: 12 versions of .NET, from 1.0 to 9.0; the latest ended on 2026-11-10. Source: dotnet.microsoft.com · Seen in real projects: dotnet-architecture/eShopOnWeb
 
 ### JetBrains IDEs
 

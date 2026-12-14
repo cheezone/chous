@@ -17,7 +17,7 @@ const read = (path: string) => readText(path);
 
 /** `18`, `v18.1.0`, `^18`, `~18.2`, `18.x`, `3.8` → the pinned version; ranges like `>=18` say nothing. */
 export function pinnedVersion(spec: string): string | undefined {
-  const m = spec.trim().match(/^(?:[\^~=]|v)?\s*(\d+)(?:\.(\d+|x|\*))?(?:\.(\d+|x|\*))?(?:-[\w.]+)?$/i);
+  const m = spec.trim().match(/^(?:[\^~=]|v)?\s*(\d+)(?:\.(\d+|x|\*))?(?:\.(\d+|x|\*))?(?:-[\w.-]+)?$/i);
   if (!m) return undefined;
   const minor = m[2] && /^\d+$/.test(m[2]) ? `.${m[2]}` : "";
   return `${m[1]}${minor}`;
@@ -103,18 +103,41 @@ function baseImages(text: string): Array<[Product, string]> {
       continue;
     }
     beforeFirstStage = false;
-    const m = /^FROM[ \t]+(?:--\S+[ \t]+)*(?:[\w.-]+(?::\d+)?\/)*(node|python):([\w.-]+)(?=$|[ \t]|@)/i.exec(expand(logical));
-    if (m) images.push([m[1]!.toLowerCase() as Product, m[2]!]);
+    const expanded = expand(logical);
+    const m = /^FROM[ \t]+(?:--\S+[ \t]+)*(?:[\w.-]+(?::\d+)?\/)*(node|python|ruby|php|golang):([\w.-]+)(?=$|[ \t]|@)/i.exec(expanded);
+    if (m) {
+      const image = m[1]!.toLowerCase();
+      images.push([image === "golang" ? "go" : image as Product, m[2]!]);
+    } else {
+      const dotnet = /^FROM[ \t]+(?:--\S+[ \t]+)*(?:[\w.-]+(?::\d+)?\/)*dotnet\/(?:core\/)?(?:sdk|aspnet|runtime):([\w.-]+)(?=$|[ \t]|@)/i.exec(expanded);
+      if (dotnet) images.push(["dotnet", dotnet[1]!]);
+    }
   }
   return images;
 }
 
 const WORKFLOW = /^\.github\/workflows\/[^/]+\.ya?ml$/;
 const DEVCONTAINER = /(^|\/)\.devcontainer(\/[^/]+)?\/devcontainer\.json$|(^|\/)\.devcontainer\.json$/;
-const IMAGE = /^((?:[\w.-]+(?::\d+)?\/)*)(javascript-node|typescript-node|node|python):([\w.-]+)(?:@[\w:+.-]+)?$/;
+const IMAGE = /^((?:[\w.-]+(?::\d+)?\/)*)(javascript-node|typescript-node|node|python|ruby|php|golang|go|dotnet):([\w.-]+)(?:@[\w:+.-]+)?$/;
 
 function record(value: unknown): Record<string, unknown> {
   return value && typeof value === "object" && !Array.isArray(value) ? value as Record<string, unknown> : {};
+}
+
+function runtimeProduct(name: string): Product | undefined {
+  const lower = name.toLowerCase();
+  if (lower === "javascript-node" || lower === "typescript-node" || lower === "nodejs" || lower === "node") return "node";
+  if (lower === "golang" || lower === "go") return "go";
+  if (lower === "dotnet-core" || lower === "dotnet") return "dotnet";
+  if (lower === "python" || lower === "ruby" || lower === "php") return lower;
+  return undefined;
+}
+
+function cleanRuntimeVersion(product: Product, raw: string): string {
+  const trimmed = raw.trim();
+  if (product === "ruby") return trimmed.replace(/^ruby-/i, "");
+  if (product === "go") return trimmed.replace(/^go(?=\d)/i, "");
+  return trimmed;
 }
 
 function containerVersion(value: unknown, devcontainer = false): [Product, string] | undefined {
@@ -122,8 +145,9 @@ function containerVersion(value: unknown, devcontainer = false): [Product, strin
   const match = IMAGE.exec(value.trim());
   if (!match) return undefined;
   const [, registry, image, tag] = match;
-  if (!devcontainer && image !== "node" && image !== "python") return undefined;
-  return [image === "python" ? "python" : "node", devcontainer && registry!.includes("devcontainers/") ? tag!.replace(/^\d+-(?=\d)/, "") : tag!];
+  const product = runtimeProduct(image!);
+  if (!product || (!devcontainer && image !== "node" && image !== "python" && image !== "ruby" && image !== "php" && image !== "golang")) return undefined;
+  return [product, devcontainer && registry!.includes("devcontainers/") ? tag!.replace(/^\d+-(?=\d)/, "") : tag!];
 }
 
 function workflowRuntimes(text: string, readVersionFile: (path: string) => string | undefined): Array<[Product, string]> {
@@ -168,13 +192,15 @@ function workflowRuntimes(text: string, readVersionFile: (path: string) => strin
         if (visitedSteps.has(step)) continue;
         visitedSteps.add(step);
         const uses = string(get(step, "uses"));
-        const action = uses && /^actions\/setup-(node|python)@\S+$/i.exec(uses);
+        const action = uses && /^(?:actions\/setup-(node|python|go|dotnet)|ruby\/setup-(ruby)|shivammathur\/setup-(php))@\S+$/i.exec(uses);
         if (!action) continue;
-        const product = action[1]!.toLowerCase() as Product;
+        const product = (action[1] ?? action[2] ?? action[3])!.toLowerCase() as Product;
         const inputs = get(step, "with");
         const path = string(get(inputs, product + "-version-file"));
-        const version = string(get(inputs, product + "-version")) ?? (path ? readVersionFile(path) : undefined);
-        if (version !== undefined && !/[\r\n]/.test(version.trim())) found.push([product, version]);
+        const skipFile = product === "go" && path && /(?:^|\/)go\.(?:mod|work)$/.test(path);
+        const raw = string(get(inputs, product + "-version")) ?? (path && !skipFile ? readVersionFile(path) : undefined);
+        const version = raw !== undefined ? cleanRuntimeVersion(product, raw) : undefined;
+        if (version !== undefined && !/[\r\n]/.test(version)) found.push([product, version]);
       }
     }
   } catch {
@@ -189,7 +215,7 @@ function devcontainerRuntimes(text: string): Array<[Product, string]> {
   const image = containerVersion(config.image, true);
   if (image) found.push(image);
   for (const [name, feature] of Object.entries(record(config.features))) {
-    const matched = /^ghcr\.io\/devcontainers\/features\/(node|python)(?::\d+)?$/.exec(name);
+    const matched = /^ghcr\.io\/devcontainers\/features\/(node|python|ruby|php|go|dotnet)(?::\d+)?$/.exec(name);
     const version = record(feature).version;
     if (matched && typeof version === "string") found.push([matched[1] as Product, version]);
   }
@@ -207,13 +233,14 @@ function byCodename(product: Product, raw: string): string | undefined {
  * pin and framework deps. `engines` is a promise of compatibility, not a
  * runtime, and is checked separately.
  */
-function findVersions(context: RuleValidatorContext, workflows: boolean, pkg: Record<string, any> | undefined): Found[] {
+function findVersions(context: RuleValidatorContext, workflows: boolean, pkg: Record<string, any> | undefined, today: string): Found[] {
   const { root, snapshot } = context;
   const found: Found[] = [];
   const at = (name: string) => resolve(root, name);
   const runtimeFile = (name: string) => (!context.runtimeFiles || context.runtimeFiles.has(name)) && snapshot.exists(name);
   const add = (product: Product, raw: string | undefined, file: string) => {
-    const version = raw ? (pinnedVersion(raw) ?? byCodename(product, raw)) : undefined;
+    const clean = raw ? cleanRuntimeVersion(product, raw) : undefined;
+    const version = clean ? (pinnedVersion(clean) ?? byCodename(product, clean)) : undefined;
     if (version) found.push({ product, version, file });
   };
 
@@ -227,12 +254,33 @@ function findVersions(context: RuleValidatorContext, workflows: boolean, pkg: Re
       add("node", text.split(/\r?\n/)[0], name);
     }
   }
-  if (runtimeFile(".python-version")) add("python", read(at(".python-version")).split(/\r?\n/)[0], ".python-version");
+  for (const [file, product] of [[".python-version", "python"], [".ruby-version", "ruby"], [".go-version", "go"]] as const) {
+    if (runtimeFile(file)) add(product, read(at(file)).split(/\r?\n/)[0], file);
+  }
   if (runtimeFile(".tool-versions")) {
     for (const line of read(at(".tool-versions")).split(/\r?\n/)) {
       const [tool, version] = line.trim().split(/\s+/);
-      if (tool === "nodejs" || tool === "node") add("node", version, ".tool-versions");
-      if (tool === "python") add("python", version, ".tool-versions");
+      const product = tool ? runtimeProduct(tool) : undefined;
+      if (product) add(product, version, ".tool-versions");
+    }
+  }
+  if (runtimeFile("global.json")) {
+    const globalJson = record(parseJsonc(read(at("global.json"))));
+    const sdk = record(globalJson.sdk);
+    const version = typeof sdk.version === "string" ? sdk.version : undefined;
+    const rollForward = typeof sdk.rollForward === "string" ? sdk.rollForward.toLowerCase() : undefined;
+    // global.json requires a full SDK version. Wildcards such as 8.0.x are valid in setup-dotnet only.
+    if (version && /^\d+\.\d+\.\d+(?:-[\w.-]+)?$/.test(version) && rollForward !== "major" && rollForward !== "latestmajor") {
+      const pinned = pinnedVersion(version);
+      const major = pinned ? Number(pinned.split(".")[0]) : NaN;
+      const allowsNewerMinor = rollForward === "minor" || rollForward === "latestminor";
+      if (!allowsNewerMinor || major >= 5) add("dotnet", version, "global.json");
+      else if (!Number.isNaN(major)) {
+        const channels = EOL.dotnet.versions.filter((v) => Number(v.version.split(".")[0]) === major);
+        if (channels.length && channels.every((c) => hasEnded(c.date, today))) {
+          add("dotnet", channels.at(-1)!.version, "global.json");
+        }
+      }
     }
   }
   // Every Dockerfile of the project (`docker/Dockerfile`, `api.Dockerfile`): what each image runs.
@@ -314,7 +362,7 @@ export function checkLifecycle(rule: LifecycleRule, context: RuleValidatorContex
   const today = context.today ?? new Date().toISOString().slice(0, 10);
   const { manifest } = context.snapshot;
   const pkg = manifest.exists ? readManifest(manifest.path, manifest.raw) : undefined;
-  const found = findVersions(context, Boolean(rule.workflows), pkg);
+  const found = findVersions(context, Boolean(rule.workflows), pkg, today);
   for (const { product, version, file } of found) {
     const date = eolDate(product, version);
     if (!hasEnded(date, today)) continue;

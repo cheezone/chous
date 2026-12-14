@@ -442,6 +442,16 @@
     "group": "dart"
   },
   {
+    "repo": "python/pythondotorg",
+    "commit": "a9fab67cb08fde08a160ed8f164beaa5d0d8b12c",
+    "group": "ruby"
+  },
+  {
+    "repo": "dotnet-architecture/eShopOnWeb",
+    "commit": "4da8212117e87d808d4bbc7da6286fd2147ce606",
+    "group": "dotnet"
+  },
+  {
     "repo": "Gearhj/SAS-Python-and-R-A-Cross-Reference-Guide",
     "commit": "1e2c7c7fde2fc9d691a7ec4c7fc23998e6409aa1",
     "group": "windows"

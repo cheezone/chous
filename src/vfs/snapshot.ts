@@ -461,7 +461,10 @@ export function inScanScope(path: string, relevantDirs?: ReadonlySet<string>): b
   return false;
 }
 
-export const PROJECT_RUNTIME_FILES = [".nvmrc", ".node-version", ".python-version", ".tool-versions", "pyproject.toml", "requirements.txt", "Pipfile"];
+export const PROJECT_RUNTIME_FILES = [
+  ".nvmrc", ".node-version", ".python-version", ".ruby-version", ".go-version", ".tool-versions",
+  "global.json", "pyproject.toml", "requirements.txt", "Pipfile",
+];
 export const PROJECT_CONTEXT_FILES = ["package.json", ...LOCKFILES, ...PROJECT_RUNTIME_FILES];
 
 export function ancestorDirs(scope?: ReadonlySet<string>): Set<string> {

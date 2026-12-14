@@ -23,6 +23,9 @@ import dart from "./tools/dart/dart";
 import kotlin from "./tools/kotlin/kotlin";
 import elixir from "./tools/elixir/elixir";
 import composer from "./tools/php/composer";
+import php from "./tools/php/php";
+import ruby from "./tools/ruby/ruby";
+import dotnet from "./tools/dotnet/dotnet";
 import jetbrains from "./tools/ide/jetbrains";
 
 export const TOOLS = [
@@ -45,8 +48,11 @@ export const TOOLS = [
   dart,
   kotlin,
   elixir,
-  // PHP
+  // Ruby, PHP, .NET
+  ruby,
   composer,
+  php,
+  dotnet,
   // Editors
   jetbrains,
 ] as const satisfies readonly Tool[];

@@ -18,4 +18,5 @@ export default [
   { version: "17", date: "" },
   { version: "18", date: "" },
   { version: "19", date: "" },
+  { version: "20", date: "" },
 ] as const;

@@ -34,7 +34,7 @@ JSON 输出（`chous --json`）给出每条结果背后的完整事实：所有�
 ## chous 怎样确认事实
 
 - 停止维护的日期只收官方数据里写着的版本。表里没有的版本不报，也从不推断日期。
-- 版本只取实际运行的环境：`.nvmrc`、`.node-version`、`.python-version`、`.tool-versions`、项目里任何一个 Dockerfile 的 `FROM`（经过任何镜像仓库，用第一个 `FROM` 之前声明的全局 `ARG` 展开）、GitHub workflow 任务安装的版本或运行它的容器、dev container 的镜像和 features、`volta.node`、框架依赖。框架的声明跨多个大版本时，按与此声明一致的 npm 或 pnpm 锁文件确定版本。CI 矩阵测试的是兼容承诺，和 `engines` 一样，不读。Node 的代号（`lts/gallium`）按官方时间表换算成版本。`engines.node` 是兼容承诺，不是运行环境；只有它声明的范围全部已停止维护时才报，例如 `^16`。
+- 版本只取实际运行的环境：`.nvmrc`、`.node-version`、`.python-version`、`.ruby-version`、`.go-version`、`.tool-versions`、`global.json` 中的完整 SDK 版本（除允许跨大版本滚动的 `rollForward` 外）、项目里任何一个 Dockerfile 的 `FROM`（经过任何镜像仓库，用第一个 `FROM` 之前声明的全局 `ARG` 展开）、GitHub workflow 任务安装的版本或运行它的容器、dev container 的镜像和 features、`volta.node`、框架依赖。框架的声明跨多个大版本时，按与此声明一致的 npm 或 pnpm 锁文件确定版本。CI 矩阵测试的是兼容承诺，和 `engines` 一样，不读。Node 的代号（`lts/gallium`）按官方时间表换算成版本。`engines.node` 是兼容承诺，不是运行环境；只有它声明的范围全部已停止维护时才报，例如 `^16`。
 - 文件的身份靠内容确认，不靠名字：`.DS_Store` 开头的 `Bud1`、Android 写进 `local.properties` 的「绝不能提交」、安装包和可执行文件的文件头、构建工具写下的标记文件。
 - 子模块按路径匹配。HyDE 曾跟踪 `Configs/.config/zsh/ohmyzsh` 却缺少根 `.gitmodules`。Rust 的 `src/doc/book` 有对应声明，即使尚未初始化也符合规则。[HyDE 违例提交](https://github.com/HyDE-Project/HyDE/tree/b074852a5ccb909fb6b35bc7141dc7935270a1ee) · [Rust 的声明](https://github.com/rust-lang/rust/blob/c3f937f30ad170aa6dcb77413cde9c3fa71fda80/.gitmodules)
 - AWS MCP 的 Memory 指南曾把嵌套的冲突块返回给使用者。Deno 的锁文件测试也有完整冲突块，作为测试输入保留。这两种情况都进入待审视。[AWS MCP 固定提交中的指南](https://github.com/awslabs/mcp/blob/253b675b6e565abf0e1f45f1b7244d1b03baa505/src/amazon-bedrock-agentcore-mcp-server/awslabs/amazon_bedrock_agentcore_mcp_server/tools/memory/guide.py#L45) · [Deno 的锁文件测试](https://github.com/denoland/deno/blob/d8c551b5a5b46d8ec3892a91d0364cfcbca2c681/libs/lockfile/lib.rs#L1471)

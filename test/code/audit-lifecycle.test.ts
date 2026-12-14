@@ -43,7 +43,8 @@ it("uses matching locked releases for framework tags and aliases", async () => {
   });
   expect(await check("@angular/core", "latest", "12.2.0")).toEqual(["Angular 12"]);
   expect(await check("@angular/core", "latest", "12.2.0", "next")).toEqual([]);
-  expect(await check("@angular/core", "12-legacy", "20.0.0")).toEqual([]);
+  expect(await check("@angular/core", "12-legacy", "20.0.0")).toEqual(["Angular 20"]);
+  expect(await check("@angular/core", "12-legacy", "22.0.0")).toEqual([]);
   expect(await check("angular-core", "npm:@angular/core@^12", "12.2.0")).toEqual(["Angular 12"]);
 });
 
@@ -102,4 +103,52 @@ it("reads the Node version file declared by a workflow", async () => {
         with: {node-version-file: .ci/version.txt}
 `,
   })).toEqual(["Node 16"]);
+});
+
+it("reads Ruby, PHP, Go and .NET runtime declarations without confusing compatibility declarations", async () => {
+  expect(await lifecycle({
+    ".ruby-version": "ruby-3.1.4\n",
+    ".go-version": "go1.22.4\n",
+    "global.json": JSON.stringify({ sdk: { version: "8.0.202" } }),
+    "go.mod": "module example.com/m\n\ngo 1.18\n",
+    "composer.json": JSON.stringify({ require: { php: ">=7.4" } }),
+    "Dockerfile": [
+      "FROM php:8.1-cli AS php",
+      "FROM mcr.microsoft.com/dotnet/aspnet:8.0-bookworm-slim",
+    ].join("\n"),
+    ".github/workflows/ci.yml": `jobs:
+  ci:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/setup-go@v5
+        with: {go-version-file: go.mod}
+      - uses: shivammathur/setup-php@v2
+        with: {php-version: '8.0'}
+      - uses: ruby/setup-ruby@v1
+        with: {ruby-version: '3.0'}
+      - uses: actions/setup-dotnet@v4
+        with: {dotnet-version: '6.0.x'}
+`,
+  })).toEqual([
+    "Ruby 3.1",
+    "Go 1.22",
+    ".NET 8.0",
+    "PHP 8.1",
+    ".NET 8.0",
+    "PHP 8.0",
+    "Ruby 3.0",
+    ".NET 6.0",
+  ]);
+});
+
+it("requires a full SDK version in global.json, even when setup-dotnet accepts a wildcard", async () => {
+  for (const version of ["8.0", "8.0.x", "^8.0.100"]) {
+    expect(await lifecycle({ "global.json": JSON.stringify({ sdk: { version } }) })).toEqual([]);
+  }
+});
+
+it("respects global.json rollForward across major or legacy minor versions", async () => {
+  expect(await lifecycle({ "global.json": JSON.stringify({ sdk: { version: "8.0.202", rollForward: "major" } }) })).toEqual([]);
+  expect(await lifecycle({ "global.json": JSON.stringify({ sdk: { version: "8.0.202", rollForward: "latestMajor" } }) })).toEqual([]);
+  expect(await lifecycle({ "global.json": JSON.stringify({ sdk: { version: "3.0.100", rollForward: "minor" } }) })).toEqual([".NET 3.1"]);
 });
