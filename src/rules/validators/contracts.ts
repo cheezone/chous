@@ -52,7 +52,7 @@ export function checkContracts(rule: ContractsRule, context: RuleValidatorContex
         continue; // a file no fact can read (a malformed manifest) says nothing about the others
       }
       if (!params) continue;
-      if (contract.groupBy) {
+      if (contract.groupBy && (!context.perFileContracts || contract.aboutGroup)) {
         const key = `${contract.id}:${contract.groupBy(rel, file)}`;
         const group = groups.get(key);
         if (group) {
@@ -65,7 +65,7 @@ export function checkContracts(rule: ContractsRule, context: RuleValidatorContex
       context.rawIssues.push(issueFromRule(rule, {
         path: `${entry.absPath}#${contract.id}`,
         displayPath: rel,
-        message: { key: `issue.contract.${contract.id}` as MessageKey, params },
+        message: { key: `issue.contract.${contract.id}` as MessageKey, params: contract.groupBy ? { ...params, count: 1 } : params },
         value: contract.value,
       }));
     }

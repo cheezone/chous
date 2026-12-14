@@ -220,7 +220,7 @@ export function undeclaredSubmodules(root: string, index: Tracked): string[] {
 /** Find the first complete conflict block in each indexed text file. */
 const runGit = promisify(execFile);
 
-export async function indexedConflictMarkers(root: string, indexPath?: string, selected?: ReadonlySet<string>): Promise<Map<string, number>> {
+export async function indexedConflictMarkers(root: string, indexPath?: string, selected?: ReadonlySet<string>, commit?: string): Promise<Map<string, number>> {
   const found = new Map<string, number>();
   if (selected?.size === 0) return found;
   const dir = gitDir(root);
@@ -242,10 +242,10 @@ export async function indexedConflictMarkers(root: string, indexPath?: string, s
     try {
       ({ stdout } = await runGit(git, [
         "--no-replace-objects", "--no-optional-locks", "-c", "core.fsmonitor=false",
-        "--git-dir", dir, "--work-tree", root, "grep", "--cached", "--no-recurse-submodules",
+        "--git-dir", dir, "--work-tree", root, "grep", ...(commit ? [] : ["--cached"]), "--no-recurse-submodules",
         "--no-textconv", "--full-name", "--no-heading", "--no-break", "--no-column", "--color=never",
         ...(selected ? ["--threads", "2"] : []),
-        "-I", "-n", "-z", "-o", "-E", "-e", "^(<{7}[[:blank:]]|={7}[[:space:]]*$|>{7}[[:blank:]])", "--", ...pathspecs,
+        "-I", "-n", "-z", "-o", "-E", "-e", "^(<{7}[[:blank:]]|={7}[[:space:]]*$|>{7}[[:blank:]])", ...(commit ? [commit] : []), "--", ...pathspecs,
       ], {
         cwd: root,
         env: { ...process.env, GIT_NO_LAZY_FETCH: "1", GIT_ALLOW_PROTOCOL: "", GIT_INDEX_FILE: indexPath ?? resolve(dir, "index") },
@@ -257,7 +257,9 @@ export async function indexedConflictMarkers(root: string, indexPath?: string, s
     let previous: string | undefined;
     const blocks: Array<{ line: number; separated: boolean }> = [];
     // Git emits path NUL line-number NUL match LF, even for paths containing newlines.
-    for (const [, path, line, marker] of stdout.matchAll(/([^\0]+)\0(\d+)\0([<=>])[^\n]*\n/g)) {
+    for (const [, file, line, marker] of stdout.matchAll(/([^\0]+)\0(\d+)\0([<=>])[^\n]*\n/g)) {
+      // A tree search prefixes each path with the exact revision and a colon.
+      const path = commit ? file!.slice(commit.length + 1) : file!;
       if (path !== previous) {
         blocks.length = 0;
         previous = path;
@@ -269,7 +271,7 @@ export async function indexedConflictMarkers(root: string, indexPath?: string, s
         if (block) block.separated = true;
       } else {
         const block = blocks.pop();
-        if (block?.separated && block.line < (found.get(path!) ?? Infinity)) found.set(path!, block.line);
+        if (block?.separated && block.line < (found.get(path) ?? Infinity)) found.set(path, block.line);
       }
     }
   }

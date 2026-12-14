@@ -13,6 +13,8 @@ export interface RuleValidatorContext {
   workspaceRoot?: string;
   /** Git invocation directory, relative to the scan root with a trailing slash. */
   workspaceBoundary?: string;
+  /** Compare file findings before directory grouping can hide a new member. */
+  perFileContracts?: boolean;
   /** Runtime configuration inherited from this directory in a narrowed scan. */
   runtimeFiles?: ReadonlySet<string>;
   goPackages?: Map<string, string>;

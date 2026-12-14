@@ -37,6 +37,112 @@ function check(root: string, ...args: string[]) {
   return { code: proc.status, findings: JSON.parse(proc.stdout).findings };
 }
 
+it("compares findings within a changed manifest, including equal-count replacements and partial staging", () => inTemp((root) => {
+  git(root, "init", "-q", "-b", "main");
+  const manifest = (version: string, node: string) =>
+    write(root, "package.json", JSON.stringify({ name: "demo", version, engines: { node } }));
+  manifest("1.0.0", "^16");
+  git(root, "add", ".");
+  git(root, "commit", "-qm", "Base");
+  manifest("1.0.1", "^16");
+  git(root, "add", ".");
+  expect(check(root).code).toBe(1);
+  for (const mode of ["--changed", "--changed=HEAD", "--staged"]) {
+    expect(check(root, mode)).toEqual({ code: 0, findings: [] });
+  }
+  manifest("1.0.1", "^18");
+  git(root, "add", ".");
+  manifest("1.0.2", "^16");
+  expect(check(root, "--changed=HEAD")).toEqual({ code: 0, findings: [] });
+  expect(check(root, "--staged")).toMatchObject({
+    code: 1, findings: [{ key: "issue.lifecycle.declared", params: { versions: "Node 18" } }],
+  });
+}));
+
+it("does not offset a newly added smell with one fixed elsewhere", () => inTemp((root) => {
+  git(root, "init", "-q");
+  write(root, ".nvmrc", "16\n");
+  write(root, "src/OldName.py", "");
+  git(root, "add", ".");
+  git(root, "commit", "-qm", "Base");
+  write(root, ".nvmrc", "24\n");
+  write(root, "src/OtherName.py", "");
+  git(root, "add", ".");
+  for (const mode of ["--changed=HEAD", "--staged"]) {
+    expect(check(root, mode)).toMatchObject({
+      code: 1, findings: [{ key: "issue.contract.pythonModuleName", path: "src/OtherName.py", params: { count: 1, name: "OtherName" } }],
+    });
+  }
+}));
+
+it("subtracts old paths from grouped reviews and keeps the new count", () => inTemp((root) => {
+  git(root, "init", "-q");
+  write(root, "src/old.ts", "a\n".repeat(1001));
+  git(root, "add", ".");
+  git(root, "commit", "-qm", "Base");
+  write(root, "src/old.ts", "a\n".repeat(1002));
+  write(root, "src/new.ts", "b\n".repeat(1003));
+  git(root, "add", ".");
+  for (const mode of ["--changed=HEAD", "--staged"]) {
+    expect(check(root, mode)).toMatchObject({
+      code: 0, findings: [{ key: "issue.measure.longFiles", params: { count: 1 }, details: { files: [{ path: "src/new.ts", lines: 1003 }] } }],
+    });
+  }
+}));
+
+it("ignores a pre-existing conflict block even if the first marker moved", () => inTemp((root) => {
+  git(root, "init", "-q");
+  const block = "<<<<<<< HEAD\nleft\n=======\nright\n>>>>>>> branch\n";
+  write(root, "src/old.txt", block);
+  git(root, "add", ".");
+  git(root, "commit", "-qm", "Base");
+  write(root, "src/old.txt", "header\n" + block);
+  write(root, "src/new.txt", block);
+  git(root, "add", ".");
+  expect(check(root, "--staged")).toMatchObject({
+    code: 0, findings: [{ key: "issue.leftover.conflictMarkers", details: { files: [{ path: "src/new.txt", line: 1 }] } }],
+  });
+}));
+
+it("reports new copy groups without reporting a shrinking group or a shrinking set of root docs", () => inTemp((root) => {
+  git(root, "init", "-q");
+  for (const file of ["a", "b", "c", "d", "e"]) write(root, file + ".md", file);
+  for (const file of ["one", "two", "three"]) write(root, "src/" + file + ".txt", "x".repeat(4096));
+  git(root, "add", ".");
+  git(root, "commit", "-qm", "Base");
+  git(root, "rm", "-q", "e.md", "src/three.txt");
+  for (const file of ["four", "five"]) write(root, "src/" + file + ".txt", "y".repeat(4096));
+  git(root, "add", ".");
+  for (const mode of ["--changed=HEAD", "--staged"]) {
+    expect(check(root, mode)).toMatchObject({
+      code: 0, findings: [{ key: "issue.measure.copies", params: { count: 1 }, details: { groups: [{ files: ["src/five.txt", "src/four.txt"] }] } }],
+    });
+  }
+}));
+
+it("uses the same artifact scope on both sides and checks newly declared builds", () => inTemp((root) => {
+  git(root, "init", "-q");
+  const build = '{"name":"demo","scripts":{"build":"compile"}}';
+  write(root, "package.json", build);
+  write(root, "dist/index.js", "built\n");
+  write(root, "src/index.js", "before\n");
+  git(root, "add", ".");
+  git(root, "commit", "-qm", "Has output");
+  write(root, "src/index.js", "after\n");
+  git(root, "add", ".");
+  for (const mode of ["--changed=HEAD", "--staged"]) {
+    expect(check(root, mode)).toEqual({ code: 0, findings: [] });
+  }
+  write(root, "package.json", '{"name":"demo"}');
+  git(root, "add", ".");
+  git(root, "commit", "-qm", "No build");
+  write(root, "package.json", build);
+  git(root, "add", ".");
+  for (const mode of ["--changed=HEAD", "--staged"]) {
+    expect(check(root, mode)).toMatchObject({ code: 1, findings: [{ key: "issue.leak.artifact", path: "dist/" }] });
+  }
+}));
+
 it("scans files revealed by a deletion-only change to root attributes", () => inTemp((root) => {
   git(root, "init", "-q");
   write(root, ".gitattributes", "src/** linguist-generated\n");
@@ -52,7 +158,7 @@ it("scans files revealed by a deletion-only change to root attributes", () => in
   }
 }));
 
-it("keeps selected files Git tracks even though .gitignore ignores them", () => inTemp((root) => {
+it("keeps existing ignored files in explicit scans but reports only newly tracked ones in Git modes", () => inTemp((root) => {
   git(root, "init", "-q");
   write(root, ".gitignore", "ignored.txt\n");
   write(root, "src/ignored.txt", "before\n");
@@ -61,8 +167,17 @@ it("keeps selected files Git tracks even though .gitignore ignores them", () => 
   git(root, "commit", "-qm", "Base");
   write(root, "src/ignored.txt", "after\n");
   git(root, "add", "-f", "src/ignored.txt");
-  for (const mode of ["--changed=HEAD", "--staged", "src/ignored.txt"]) {
-    expect(check(root, mode)).toMatchObject({ code: 1, findings: [{ key: "issue.leftover.ignoredTracked", path: "src/ignored.txt" }] });
+  expect(check(root, "src/ignored.txt")).toMatchObject({ code: 1, findings: [{ key: "issue.leftover.ignoredTracked", path: "src/ignored.txt" }] });
+  for (const mode of ["--changed=HEAD", "--staged"]) {
+    expect(check(root, mode)).toEqual({ code: 0, findings: [] });
+  }
+  write(root, ".gitignore", "*.txt\n");
+  write(root, "src/new.txt", "new\n");
+  git(root, "add", "-f", ".gitignore", "src/new.txt");
+  for (const mode of ["--changed=HEAD", "--staged"]) {
+    expect(check(root, mode)).toMatchObject({
+      code: 1, findings: [{ key: "issue.leftover.ignoredTracked", path: "src/new.txt", details: { files: ["src/new.txt"] } }],
+    });
   }
 }));
 
@@ -96,12 +211,12 @@ it("uses the encoded blob bytes in the index for staged scans", () => inTemp((ro
 it("keeps a child directory scan out of sibling findings", () => inTemp((root) => {
   git(root, "init", "-q");
   write(root, ".gitignore", "ignored.txt\n");
-  write(root, "a/sibling/ignored.txt", "old\n");
   write(root, "a/deep/changes.txt", "old\n");
   git(root, "add", "-f", ".");
   git(root, "commit", "-qm", "Base");
   write(root, "a/deep/changes.txt", "new\n");
-  git(root, "add", ".");
+  write(root, "a/sibling/ignored.txt", "new\n");
+  git(root, "add", "-f", ".");
   for (const mode of ["--changed=HEAD", "--staged"]) {
     expect(check(join(root, "a/deep"), mode)).toEqual({ code: 0, findings: [] });
     expect(check(root, mode).code).toBe(1);
@@ -127,7 +242,7 @@ it("checks the enclosing project's configuration without scanning sibling trees"
   write(root, "package.json", '{"name":"workspace","private":true}');
   write(root, "pnpm-workspace.yaml", "packages: ['packages/*']\n");
   write(root, "packages/member/package.json", '{"name":"member"}');
-  write(root, "packages/member/.nvmrc", "16\n");
+  write(root, "packages/member/.nvmrc", "24\n");
   write(root, "packages/member/src/entry.ts", "export const one = 1;\n");
   write(root, "packages/member/sibling/.DS_Store", "\0\0\0\u0001Bud1");
   write(root, "packages/other/package.json", '{"name":"other"}');
@@ -135,6 +250,7 @@ it("checks the enclosing project's configuration without scanning sibling trees"
   git(root, "add", ".");
   git(root, "commit", "-qm", "Base");
   write(root, "packages/member/src/entry.ts", "export const one = 2;\n");
+  write(root, "packages/member/.nvmrc", "16\n");
   git(root, "add", ".");
   for (const mode of ["--changed=HEAD", "--staged"]) {
     const result = check(join(root, "packages/member/src"), mode);
@@ -165,7 +281,7 @@ it("does not fail a scoped workspace scan over an unrelated sibling name collisi
   git(root, "add", ".");
   for (const mode of ["--changed=HEAD", "--staged"]) {
     expect(check(join(root, "packages/a/src"), mode)).toEqual({ code: 0, findings: [] });
-    expect(check(root, mode).findings).toMatchObject([{ key: "issue.workspace.duplicateNames" }]);
+    expect(check(root, mode)).toEqual({ code: 0, findings: [] });
   }
   write(root, "packages/a/package.json", '{"name":"duplicate"}');
   git(root, "add", "packages/a/package.json");
@@ -179,12 +295,12 @@ it("does not fail a scoped workspace scan over an unrelated sibling name collisi
 
 it("keeps separate Node and Python configuration ancestors", () => inTemp((root) => {
   git(root, "init", "-q");
-  write(root, "project/.nvmrc", "16\n");
-  write(root, "project/src/.python-version", "3.8\n");
   write(root, "project/src/deep/file.ts", "export const value = 1;\n");
   git(root, "add", ".");
   git(root, "commit", "-qm", "Base");
   write(root, "project/src/deep/file.ts", "export const value = 2;\n");
+  write(root, "project/.nvmrc", "16\n");
+  write(root, "project/src/.python-version", "3.8\n");
   git(root, "add", ".");
   expect(check(join(root, "project/src/deep"), "--staged").findings).toEqual(expect.arrayContaining([
     expect.objectContaining({ key: "issue.lifecycle.ended", path: "project/.nvmrc (Node 16)" }),
@@ -194,13 +310,13 @@ it("keeps separate Node and Python configuration ancestors", () => inTemp((root)
 
 it("does not report an overridden parent Node pin when inheriting Python from it", () => inTemp((root) => {
   git(root, "init", "-q");
-  write(root, "project/.nvmrc", "16\n");
-  write(root, "project/.python-version", "3.8\n");
   write(root, "project/src/.nvmrc", "24\n");
   write(root, "project/src/deep/file.ts", "export const value = 1;\n");
   git(root, "add", ".");
   git(root, "commit", "-qm", "Base");
   write(root, "project/src/deep/file.ts", "export const value = 2;\n");
+  write(root, "project/.nvmrc", "16\n");
+  write(root, "project/.python-version", "3.8\n");
   git(root, "add", ".");
   const { findings } = check(join(root, "project/src/deep"), "--staged");
   expect(findings.map(({ path }: { path: string }) => path)).toEqual(["project/.python-version (Python 3.8)"]);
@@ -230,7 +346,8 @@ it("keeps out-of-scope blobs off disk and bounds the local copy of a large stage
     truncateSync(join(root, "large.dat"), bytes);
     git(root, "add", ".");
     let scratch: string | undefined;
-    const result = await withGitChanges(root, "staged", undefined, getT("en").t, async (gitRoot, _paths, contentsRoot, relevantDirs, gitIndex) => {
+    const result = await withGitChanges(root, "staged", undefined, getT("en").t, async ({ gitRoot, current, relevantDirs }) => {
+      const { root: contentsRoot, gitIndex } = current;
       scratch = contentsRoot;
       expect(existsSync(join(contentsRoot, "untouched", "asset.bin"))).toBe(false);
       expect(statSync(join(contentsRoot, "large.dat")).size).toBeLessThan(bytes);

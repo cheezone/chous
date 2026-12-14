@@ -166,12 +166,14 @@ npx chous --json          # every finding as data, for agents
 npx chous manifesto       # print the manifesto, for an agent to read before reviewing the repo
 npx chous rules           # show this version's automated checks, thresholds and evidence
 npx chous scan .          # find git repos below a directory and lint each
-npx chous --changed       # scope the scan from the merge base with origin/HEAD, main, or master
-npx chous --changed=HEAD  # scope it to local working-tree changes
-npx chous --staged        # use the Git index for the affected areas
+npx chous --changed       # new findings since the merge base, including uncommitted changes
+npx chous --changed=HEAD  # new findings in the working tree since HEAD
+npx chous --staged        # new findings in the Git index since HEAD
 ```
 
-`--changed=<ref>` compares the working tree directly with a local Git ref or commit. It includes visible untracked files. `--staged` reads the index snapshot, including the staged contents of partially staged files. Both modes leave submodules out of the parent's change list. Like explicit file arguments, Git-selected paths identify the areas to scan. Existing findings in those areas can appear in the report.
+`--changed` uses the first available merge base with `origin/HEAD`, `main`, or `master`, in that order. `--changed=<ref>` uses the named local ref or commit directly. Both check the working tree, including visible untracked files. `--staged` reads only the staged contents and compares against an empty tree before the first commit. The parent's change list skips submodules.
+
+Both modes compare findings in the same affected areas on each side. Bumping a package version alone won't bring back an existing Node end-of-life finding. Fixing one smell and introducing another still reports the new smell and exits with code 1. New review items do not affect the exit code. Plain `chous` and explicit file arguments still include existing findings in scope.
 
 When run from a subdirectory, these modes select changes there and keep root configuration as context. An incomplete scan exits with code 2. If a partial JSON report is available, it contains `incomplete: true` and `scanErrors`.
 

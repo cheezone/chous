@@ -505,7 +505,7 @@ export async function buildWorkspaceSnapshot(opts: BuildSnapshotOptions): Promis
   const shallow = Boolean(rootOnly || relevantDirs?.size);
   // Git reads index blobs independently of the working-tree walk.
   const index = rootOnly ? undefined : opts.gitIndex ?? gitTracked(root);
-  const checkout = index && !shallow && !opts.gitIndex ? index : undefined;
+  const checkout = !shallow ? index : undefined;
   const conflicts = opts.gitIndex?.conflicts ?? (checkout && opts.findConflicts ? indexedConflictMarkers(root) : undefined);
   const globOptions = { cwd: root, dot: true, ignore: walkIgnore, followSymbolicLinks: false } as const;
   const entries = shallow
@@ -642,7 +642,7 @@ export async function buildWorkspaceSnapshot(opts: BuildSnapshotOptions): Promis
     tracked,
     ...(checkout ? { checkout: {
       longPaths: checkout.longPaths,
-      undeclaredSubmodules: undeclaredSubmodules(root, checkout),
+      undeclaredSubmodules: undeclaredSubmodules(opts.gitRoot ?? root, checkout),
     } } : {}),
     ignoredTracked: [...ignoredTracked].sort(([a], [b]) => a.localeCompare(b)).map(([path, files]) => ({ path, files: files.sort() })),
   });

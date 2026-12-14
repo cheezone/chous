@@ -11,7 +11,7 @@ import { visible } from "./report";
 import { noteScanError } from "../scan-errors";
 
 /** Validate one root (the repo, or one workspace package) against its rules. */
-async function checkRoot(root: string, rules: Rule[], snapshot: WorkspaceSnapshot, lockfiles: Map<string, ProjectLock>, opts: Pick<RuleValidatorContext, "today" | "workspaceRoot" | "workspaceBoundary" | "runtimeFiles">): Promise<Issue[]> {
+async function checkRoot(root: string, rules: Rule[], snapshot: WorkspaceSnapshot, lockfiles: Map<string, ProjectLock>, opts: Pick<RuleValidatorContext, "today" | "workspaceRoot" | "workspaceBoundary" | "runtimeFiles" | "perFileContracts">): Promise<Issue[]> {
   const context: RuleValidatorContext = { root, snapshot, rawIssues: [], lockfiles, ...opts };
   for (const rule of rules) {
     try {
@@ -47,6 +47,7 @@ export async function lintWorkspace(opts: {
   root: string;
   relevantDirs?: Set<string>;
   gitIndex?: BuildSnapshotOptions["gitIndex"];
+  /** Original repository when scanning one side of a Git comparison. */
   gitRoot?: string;
   workspaceBoundary?: string;
   /** YYYY-MM-DD; defaults to today. End-of-life checks compare against it. */
@@ -91,8 +92,9 @@ export async function lintWorkspace(opts: {
     }
   }
   const empty = new Set<string>();
+  const perFileContracts = opts.gitRoot !== undefined;
   const issues = await checkRoot(root, taste.rules, snapshot, lockfiles, {
-    today, workspaceRoot, workspaceBoundary: opts.workspaceBoundary,
+    today, workspaceRoot, workspaceBoundary: opts.workspaceBoundary, perFileContracts,
     ...(opts.workspaceBoundary ? { runtimeFiles: inheritedRuntimes.get(".") ?? empty } : {}),
   });
   const seen = new Set(issues.map(issueKey));
@@ -111,7 +113,7 @@ export async function lintWorkspace(opts: {
     const projectTaste = resolveTaste(project.root, options);
     const runtimeFiles = governing.has(dir) && !inScanScope(dir + "/", relevantDirs) ? inheritedRuntimes.get(dir) ?? empty : undefined;
     for (const issue of await checkRoot(project.root, projectTaste.rules, project, lockfiles, {
-      today, runtimeFiles, workspaceRoot: options.workspacePackage ? root : undefined,
+      today, runtimeFiles, perFileContracts, workspaceRoot: options.workspacePackage ? root : undefined,
     })) {
       if (seen.has(issueKey(issue))) continue;
       seen.add(issueKey(issue));
@@ -122,7 +124,10 @@ export async function lintWorkspace(opts: {
   return {
     root,
     tastes: taste.ids,
-    issues,
+    // Artifact probes can see sibling directories on disk that a scoped Git snapshot omits.
+    issues: opts.gitRoot && relevantDirs
+      ? issues.filter((i) => i.ruleKind !== "artifacts" || inScanScope(i.displayPath, relevantDirs))
+      : issues,
     ...(monorepo ? { workspacePackages: snapshot.workspace.packages } : {}),
     fileCount: snapshot.fileCount,
     duration: Math.round(performance.now() - startTime),

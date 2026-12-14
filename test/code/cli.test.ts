@@ -59,6 +59,7 @@ describe("cli", () => {
       git("switch", "-q", "main");
       git("symbolic-ref", "refs/remotes/origin/HEAD", "refs/remotes/origin/main");
       write("old", "note.txt", "change only on the target branch");
+      git("rm", "-q", "old/.DS_Store");
       git("add", "old/note.txt");
       git("commit", "-qm", "Target branch");
       git("update-ref", "refs/remotes/origin/main", git("rev-parse", "HEAD"));
@@ -72,6 +73,7 @@ describe("cli", () => {
       git("config", "filter.chous-test.required", "true");
       const expected = ["clean/.DS_Store", "untracked/.DS_Store", "with space [1]/.DS_Store"];
       expect(paths(check("--changed"))).toEqual(expected);
+      // The file is old against the merge base, but has been removed on main.
       expect(paths(check("--changed=main"))).toEqual([...expected, "old/.DS_Store"].sort());
       if (process.platform === "win32") {
         write(".", "git.exe", "not Git");

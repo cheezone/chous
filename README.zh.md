@@ -162,12 +162,14 @@ npx chous --json          # 以数据形式输出所有结果，给 agent 用
 npx chous manifesto       # 输出品味宣言，给 agent 读完再审视整个仓库
 npx chous rules           # 查看本版本的自动检查、阈值和证据
 npx chous scan .          # 找出目录下的 git 仓库，逐个检查
-npx chous --changed       # 用与 origin/HEAD、main 或 master 的共同祖先划定范围
-npx chous --changed=HEAD  # 按本地工作树改动限定范围
-npx chous --staged        # 在暂存快照中检查受影响范围
+npx chous --changed       # 只报相对共同祖先新增的问题，包括尚未提交的改动
+npx chous --changed=HEAD  # 只报本地工作树相对 HEAD 新增的问题
+npx chous --staged        # 只报暂存区相对 HEAD 新增的问题
 ```
 
-`--changed=<ref>` 直接比较工作树和指定的本地引用或提交，也包括可见的未跟踪文件。`--staged` 读取暂存快照，部分暂存的文件也以索引里的版本为准。父仓库的这两种改动清单都跳过子模块。Git 选出的路径和显式传入的文件路径一样，用来划定检查范围，因此范围内的旧问题也可能出现。
+`--changed` 依次尝试 `origin/HEAD`、`main`、`master`，用第一个能找到的共同祖先作基准。`--changed=<ref>` 直接用指定的本地引用或提交作基准。两者都检查当前工作树，包括可见的未跟踪文件。`--staged` 只看暂存的版本，首次提交前以空仓库为基准。父仓库的改动清单跳过子模块。
+
+两种模式在相同范围内比较前后的检查结果。只改了包版本号，原有的 Node 维护期问题不会再报。修掉一处臭味又引入另一处，仍会报告新增的那处并以状态码 1 退出。新增的待审视项不影响退出码。直接运行 `chous` 或传入文件路径仍会列出检查范围内的旧问题。
 
 从子目录运行这两种模式时，变更从该子目录选取，仓库根配置仍作为上下文。扫描未完成时退出码为 2。若能输出部分 JSON 报告，其中会有 `incomplete: true` 和 `scanErrors`。
 

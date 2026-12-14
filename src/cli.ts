@@ -3,6 +3,7 @@ import { dirname, isAbsolute, relative, resolve, sep } from "node:path";
 import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { lintWorkspace } from "./rules/lint";
+import { newIssues } from "./rules/new-issues";
 import { findGitRepos, lintRepos, reposBelow } from "./scan";
 import { renderReport, reportToJSON, visible } from "./rules/report";
 import { createColorizer } from "./color";
@@ -144,10 +145,16 @@ async function lintSelection(opts: CliOptions, t: TFunction) {
   if (opts.changed || opts.staged) {
     const mode = opts.staged ? "staged" : "changed";
     const ref = typeof opts.changed === "string" ? opts.changed : undefined;
-    return withGitChanges(opts.cwd, mode, ref, t, async (root, paths, contentsRoot, relevantDirs, gitIndex, workspaceBoundary) => {
-      if (!paths.length) return { root, tastes: [], issues: [], fileCount: 0, duration: 0 };
-      const result = await lintWorkspace({ root: contentsRoot, relevantDirs, gitIndex, gitRoot: root, workspaceBoundary });
-      return { ...result, root };
+    const start = performance.now();
+    return withGitChanges(opts.cwd, mode, ref, t, async ({ gitRoot, paths, current, baseline, relevantDirs, workspaceBoundary }) => {
+      if (!paths.length) return { root: gitRoot, tastes: [], issues: [], fileCount: 0, duration: 0 };
+      const context = { gitRoot, relevantDirs, workspaceBoundary, today: new Date().toISOString().slice(0, 10) };
+      const result = await lintWorkspace({ ...context, ...current });
+      if (result.issues.length && baseline) {
+        const before = await lintWorkspace({ ...context, ...await baseline() });
+        result.issues = newIssues(before, result);
+      }
+      return { ...result, root: gitRoot, duration: Math.round(performance.now() - start) };
     });
   }
   const relevantDirs = opts.filePaths?.length ? relevantDirsFor(opts.cwd, opts.filePaths) : undefined;
@@ -174,6 +181,7 @@ async function runLint(opts: CliOptions, t: TFunction): Promise<number> {
       t,
       version: VERSION,
       incomplete: scanErrors.length > 0,
+      incremental: Boolean(opts.changed || opts.staged),
       // A terminal reports its width; a pipe or a pseudo-terminal of size 0 does not.
       width: process.stdout.columns || Number(process.env.COLUMNS) || 100,
     }) + "\n",

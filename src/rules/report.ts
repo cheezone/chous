@@ -124,6 +124,7 @@ export function renderReport(
     t: TFunction;
     version?: string;
     incomplete?: boolean;
+    incremental?: boolean;
     /** Terminal width, for wrapping. */
     width?: number;
   },
@@ -245,8 +246,8 @@ export function renderReport(
 
   lines.push(
     result.issues.length === 0
-      ? opts.incomplete ? t("report.incomplete") : c.green(t("report.noIssues"))
-      : t("report.found", { smells: smells.length ? c.smell(String(smells.length)) : "0", reviews: reviews.length ? c.review(String(reviews.length)) : "0" }),
+      ? opts.incomplete ? t("report.incomplete") : c.green(t(opts.incremental ? "report.noNewIssues" : "report.noIssues"))
+      : t(opts.incremental ? "report.newFound" : "report.found", { smells: smells.length ? c.smell(String(smells.length)) : "0", reviews: reviews.length ? c.review(String(reviews.length)) : "0" }),
   );
   lines.push(c.dim(t("report.scope")));
   lines.push(code(t("report.agentHint"), c.dim));

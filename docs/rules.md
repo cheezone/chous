@@ -57,6 +57,8 @@ Only two kinds of things go unchecked, under the names the tools that put them t
 
 Untracked files are seen as git sees them: what `.gitignore`, `.git/info/exclude` and the global excludes file (`core.excludesFile`, by default `~/.config/git/ignore`) hide, `git status` does not show, and neither does chous. The last two belong to one machine, so they hide untracked files only; "committed although ignored" reads the repository's own `.gitignore` alone. Run in a folder that is no repository but holds several, chous checks each repository on its own and gives one report, its paths starting with the repository's folder.
 
+`--changed` compares the working tree with the merge base. `--changed=<ref>` uses the specified commit directly. `--staged` compares the index with HEAD, or an empty tree before the first commit. Both sides use the same affected areas, rules and date. Only new smells and review items appear. Chous matches findings by rule, repository-relative path and subject. Replacing Node 16 with another unsupported release line at the same path counts as a new finding. Lists of long files show only new entries. Conflicts such as duplicate package names retain the paths needed to explain them.
+
 ## What each rule knows, and what it claims
 
 | Rule | What chous knows | What chous claims | Taste | Finding |
